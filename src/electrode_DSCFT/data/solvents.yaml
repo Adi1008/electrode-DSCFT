@@ -1,0 +1,35 @@
+# lists available solvents and their properties
+# dipole_moment in Debye
+# molecular_volume in A^3
+# polarizability in A^3
+
+solvents:
+  water:
+    dipole_moment: 1.85
+    molecular_volume: 30.0
+    polarizability: 1.45
+  
+  meoh:
+    dipole_moment: 1.70
+    molecular_volume: 67.3
+    polarizability: 3.29
+  
+  dmso:
+    dipole_moment: 3.96
+    molecular_volume: 117.8
+    polarizability: 8.0
+  
+  mecn:
+    dipole_moment: 3.84
+    molecular_volume: 87.7
+    polarizability: 4.4
+  
+  2propanol:
+    dipole_moment: 1.58
+    molecular_volume: 127.8
+    polarizability: 6.97
+  
+  pyridine:
+    dipole_moment: 2.22
+    molecular_volume: 133.8
+    polarizability: 9.65

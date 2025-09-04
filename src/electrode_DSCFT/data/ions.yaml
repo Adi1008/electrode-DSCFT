@@ -1,0 +1,28 @@
+ions:
+  ag1:
+    charge: 1
+    radius: 1.29
+
+  li0:
+    charge: 0
+    radius: 1.45
+  
+  li1:
+    charge: 1
+    radius: 0.90
+  
+  fe2:
+    charge: 2
+    radius: 0.92
+
+  fe2hydrated:
+    charge: 2
+    radius: 3.31
+  
+  fe3:
+    charge: 3
+    radius: 0.785
+
+  fe3hydrated:
+    charge: 3
+    radius: 3.18
