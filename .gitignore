@@ -8,3 +8,10 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Notebooks for prototyping
+.ipynb_checkpoints
+notebooks/prototyping.ipynb
+
+# Random
+.DS_Store
