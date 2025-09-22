@@ -1,9 +1,7 @@
 # test_components.py
 import pytest
-import yaml
-from pathlib import Path
-from unittest.mock import patch, mock_open, MagicMock
-from electrode_DSCFT.components import Solvent, Ion, _load_yaml, SOLVENT_DATA, ION_DATA
+from unittest.mock import patch, mock_open
+from electrode_DSCFT.components import Solvent, Ion, _load_yaml
 
 class TestLoadYaml:
     """Test the YAML loading functionality"""

@@ -11,7 +11,7 @@ wheels/
 
 # Notebooks for prototyping
 .ipynb_checkpoints
-notebooks/prototyping.ipynb
+notebooks/*prototyping*.ipynb
 
 # Random
 .DS_Store

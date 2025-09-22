@@ -63,16 +63,25 @@ class Ion:
             if id.lower() not in ION_DATA:
                 raise ValueError(f"Unknown ion: {id}")
             data = ION_DATA[id.lower()]
-            self.name = id
-            self.charge = data["charge"]
-            self.radius = data["radius"]  # Angstroms
+            self._name = id
+            self._charge = data["charge"]
+            self._radius = data["radius"]  # Angstroms
         else:
             # Custom ion
-            self.name = kwargs.get("name", "custom")
-            self.charge = kwargs["charge"]
-            self.radius = kwargs["radius"]
+            self._name = kwargs.get("name", "custom")
+            self._charge = kwargs["charge"]
+            self._radius = kwargs["radius"]
     
     @property
     def radius_m(self):
         """Radius in meters"""
-        return self.radius * 1e-10
+        return self._radius * 1e-10
+    
+    @property
+    def charge(self):
+        """Return the charge of the ion, in units of the elementary charge (i.e., +1, -1, +2, etc.)"""
+        return self._charge
+    
+    # create repr/to string for Ion
+    def __repr__(self):
+        return f"Ion(name={self._name}, charge={self._charge}, radius={self._radius} Å)"

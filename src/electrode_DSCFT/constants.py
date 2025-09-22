@@ -11,10 +11,17 @@ TEMP = 298.15  # K (room temperature)
 
 # Derived quantities
 BETA = 1 / (K_B * TEMP)  # 1/J (thermal energy factor)
-BETA_KCAL = 1 / (TEMP * 1.987e-3)  # mol/kcal
+KCALBETA = 1 / (TEMP * 1.987e-3)  # mol/kcal
 
 # Unit conversions
 ANGSTROM_TO_M = 1e-10
 DEBYE_TO_CM = 3.336e-30  # Debye to C*m
 EV_TO_J = 1.602e-19
 KCAL_TO_J = 4184.0
+
+# Physical constants
+EPSILON_0 = 8.854e-12  # F/m
+TEMP = 298.15  # K
+BETA = 1 / (TEMP * 1.381e-23)  # 1/J
+KCALBETA = 1 / (TEMP * 1.987e-3)  # mol/kcal
+E = 1.602e-19  # C

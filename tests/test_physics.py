@@ -16,7 +16,7 @@ Columns captured per case:
 Notes:
     - Tests are intentionally independent:
       (1) we verify a_tilde directly,
-      (2) we verify (sigma1, sigma2, f) directly,
+      (2) we verify (sigma1, sigma2, f  ) directly,
       (3) we verify non-dimensionalization against the stored a_tilde.
     - Tolerances are conservative to accommodate floating point noise.
 """
