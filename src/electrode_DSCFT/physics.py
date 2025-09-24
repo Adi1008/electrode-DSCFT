@@ -465,7 +465,7 @@ def plot_field(
     
     return fig
 
-def reorg_mix_pair(solvents, ionsR, ionsP, bulk_volume_fractions, dIn, sigma_points=23, tau_points=23):
+def calculate_reorganization_energy(solvents, ionsR, ionsP, bulk_volume_fractions, dIn, sigma_points=23, tau_points=23):
     """Calculate reorganization energy for charge transfer"""
     sigma_points = sigma_points
     tau_points = tau_points
