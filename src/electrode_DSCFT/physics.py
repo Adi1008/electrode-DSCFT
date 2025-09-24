@@ -240,7 +240,7 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
 
     # Get ion properties
     q = np.array([ion.charge for ion in ions])
-    aIon = np.array([ion.radius_m for ion in ions])
+    aIon = np.array([ion.radius_si for ion in ions])
         
     a1 = aIon[0]
     a2 = aIon[1]
@@ -490,7 +490,7 @@ def calculate_reorganization_energy(solvents, ionsR, ionsP, bulk_volume_fraction
         
         # Get ion properties
         q = np.array([ion.charge for ion in ions])
-        aIon = np.array([ion.radius_m for ion in ions])
+        aIon = np.array([ion.radius_si for ion in ions])
         
         a1 = aIon[0]
         a2 = aIon[1]

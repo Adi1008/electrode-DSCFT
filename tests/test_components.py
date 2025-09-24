@@ -151,11 +151,11 @@ class TestIon:
         assert ion.charge == -1
         assert ion.radius == 2.0
     
-    def test_ion_radius_m_conversion(self):
+    def test_ion_radius_si_conversion(self):
         """Test conversion of radius to meters"""
         ion = Ion(id="li1")
         expected = 0.90 * 1e-10
-        assert abs(ion.radius_m - expected) < 1e-15
+        assert abs(ion.radius_si - expected) < 1e-15
     
     def test_all_library_ions(self):
         """Test that all ions in the library can be loaded"""

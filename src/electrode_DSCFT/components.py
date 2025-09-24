@@ -25,33 +25,38 @@ class Solvent:
             if id.lower() not in SOLVENT_DATA:
                 raise ValueError(f"Unknown solvent: {id}")
             data = SOLVENT_DATA[id.lower()]
-            self.name = id
-            self.dipole_moment = data["dipole_moment"]  # Debye
-            self.molecular_volume = data["molecular_volume"]  # Angstrom^3
-            self.polarizability = data["polarizability"]  # Angstrom^3
-            self.dielectric_constant = data.get("dielectric_constant")
+            self._name = id
+            self._dipole_moment = data["dipole_moment"]  # Debye
+            self._molecular_volume = data["molecular_volume"]  # Angstrom^3
+            self._polarizability = data["polarizability"]  # Angstrom^3
+            self._dielectric_constant = data.get("dielectric_constant")
         else:
             # Custom solvent
-            self.name = kwargs.get("name", "custom")
-            self.dipole_moment = kwargs["dipole_moment"]
-            self.molecular_volume = kwargs["molecular_volume"]
-            self.polarizability = kwargs["polarizability"]
-            self.dielectric_constant = kwargs.get("dielectric_constant")
+            self._name = kwargs.get("name", "custom")
+            self._dipole_moment = kwargs["dipole_moment"]
+            self._molecular_volume = kwargs["molecular_volume"]
+            self._polarizability = kwargs["polarizability"]
+            self._dielectric_constant = kwargs.get("dielectric_constant")
+
+    @property
+    def name(self):
+        """Return the name of the solvent."""
+        return self._name
     
     @property
     def dipole_moment_si(self):
         """Dipole moment in C*m"""
-        return self.dipole_moment * 3.336e-30
-    
+        return self._dipole_moment * 3.336e-30
+
     @property
     def molecular_volume_si(self):
         """Volume in m^3"""
-        return self.molecular_volume * 1e-30
+        return self._molecular_volume * 1e-30
     
     @property
     def polarizability_si(self):
         """Polarizability in F*m^2"""
-        return self.polarizability * 1e-39 / 8.988
+        return self._polarizability * 1e-39 / 8.988
 
 
 class Ion:
@@ -63,7 +68,7 @@ class Ion:
             if id.lower() not in ION_DATA:
                 raise ValueError(f"Unknown ion: {id}")
             data = ION_DATA[id.lower()]
-            self._name = id
+            self._name = id.lower()
             self._charge = data["charge"]
             self._radius = data["radius"]  # Angstroms
         else:
@@ -73,8 +78,13 @@ class Ion:
             self._radius = kwargs["radius"]
     
     @property
-    def radius_m(self):
-        """Radius in meters"""
+    def name(self):
+        """Return the name of the ion."""
+        return self._name
+    
+    @property
+    def radius_si(self):
+        """Return the radius in meters"""
         return self._radius * 1e-10
     
     @property
@@ -82,6 +92,5 @@ class Ion:
         """Return the charge of the ion, in units of the elementary charge (i.e., +1, -1, +2, etc.)"""
         return self._charge
     
-    # create repr/to string for Ion
     def __repr__(self):
-        return f"Ion(name={self._name}, charge={self._charge}, radius={self._radius} Å)"
+        return f"Ion(name='{self.name}', charge={self.charge}, radius={self.radius} Å)"
