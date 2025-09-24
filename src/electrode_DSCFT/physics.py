@@ -7,154 +7,13 @@ from matplotlib import rc
 from scipy.integrate import trapezoid
 from tqdm import tqdm
 from scipy.optimize import fmin
-from electrode_DSCFT import constants
+from electrode_DSCFT import constants, geometry, components
 
 TEMP = constants.TEMP
 BETA = constants.BETA
 KCALBETA = constants.KCALBETA
 EPSILON_0 = constants.EPSILON_0
 E = constants.E
-
-
-def calculate_a_tilde(ion1_radius: float, ion2_radius: float) -> float:
-    """
-    Calculate the length scale for non-dimensionalization.
-    
-    Parameters
-    ----------
-    ion1_radius : float
-        Radius of first ion in Angstroms
-    ion2_radius : float
-        Radius of second ion in Angstroms
-        
-    Returns
-    -------
-    float
-        Length scale a_tilde in Angstroms
-    """
-    return 2 * ion1_radius * ion2_radius / (ion1_radius + ion2_radius)
-
-
-def calculate_bispherical_parameters(
-    ion1_radius: float, 
-    ion2_radius: float, 
-    distance: float
-) -> Tuple[float, float, float]:
-    """
-    Calculate bispherical coordinate parameters.
-    
-    Parameters
-    ----------
-    ion1_radius : float
-        Radius of first ion in Angstroms
-    ion2_radius : float
-        Radius of second ion in Angstroms
-    distance : float
-        Distance between ion centers in Angstroms
-        
-    Returns
-    -------
-    tuple
-        (sigma1, sigma2, f) where:
-        - sigma1: boundary parameter for ion 1
-        - sigma2: boundary parameter for ion 2  
-        - f: focal length in dimensionless units
-    """
-    # Non-dimensionalize
-    a_tilde = calculate_a_tilde(ion1_radius, ion2_radius)
-    a1 = ion1_radius / a_tilde
-    a2 = ion2_radius / a_tilde
-    d = distance / a_tilde
-    
-    # Calculate sigma boundaries (from equations 4.50 and 4.51)
-    sigma1 = np.arccosh((d**2 + a1**2 - a2**2) / (2 * a1 * d))
-    sigma2 = -np.arccosh((d**2 - a1**2 + a2**2) / (2 * a2 * d))
-    
-    # Calculate focal length (from equation 4.49)
-    f = a1 * np.sinh(sigma1)  # Could also use: f = -a2 * np.sinh(sigma2)
-    
-    return sigma1, sigma2, f
-
-def construct_bispherical_grid(
-    ion1_radius: float,
-    ion2_radius: float,
-    distance: float,
-    sigma_points: int = 100,
-    tau_points: int = 200
-):
-    """
-    Construct a bispherical coordinate grid for two ions.
-    
-    Parameters
-    ----------
-    ion1_radius : float
-        Radius of first ion in Angstroms
-    ion2_radius : float
-        Radius of second ion in Angstroms
-    distance : float
-        Distance between ion centers in Angstroms
-    sigma_points : int
-        Number of points in sigma direction
-    tau_points : int
-        Number of points in tau direction
-        
-    Returns
-    -------
-    dict
-        Dictionary containing:
-        - sigma, tau: bispherical coordinate arrays
-        - x, z: Cartesian coordinate arrays in Angstroms
-        - ion1_center_z, ion2_center_z: ion center positions in Angstroms
-        - parameters: dict with a_tilde, sigma1, sigma2, f, etc.
-    """
-    # Calculate parameters
-    a_tilde = calculate_a_tilde(ion1_radius, ion2_radius)
-    distance = distance * 1e-10
-    sigma1, sigma2, f = calculate_bispherical_parameters(ion1_radius, ion2_radius, distance)
-    
-    # Non-dimensionalized radii
-    a1 = ion1_radius / a_tilde
-    a2 = ion2_radius / a_tilde
-    
-    # Create grid
-    tau_vals = np.linspace(np.pi, 0, tau_points)
-    sigma_vals = np.linspace(sigma1, sigma2, sigma_points)
-    sigma, tau = np.meshgrid(sigma_vals, tau_vals)
-    
-    # Transform to Cartesian (dimensionless)
-    x = f * np.sin(tau) / (np.cosh(sigma) - np.cos(tau))
-    z = f * np.sinh(sigma) / (np.cosh(sigma) - np.cos(tau))
-    
-    # Scale to Angstroms
-    x_angstrom = x * a_tilde * 1e10
-    z_angstrom = z * a_tilde * 1e10
-    
-    # Ion centers in Angstroms
-    ion1_center_z = f / np.tanh(sigma1) * a_tilde * 1e10
-    ion2_center_z = f / np.tanh(sigma2) * a_tilde * 1e10
-
-    return {
-        'sigma': sigma,
-        'tau': tau,
-        'x_nd': x,
-        'z_nd': z,
-        'x': x_angstrom,
-        'z': z_angstrom,
-        'ion1_center_z': ion1_center_z,
-        'ion2_center_z': ion2_center_z,
-        'ion1_radius': ion1_radius,
-        'ion2_radius': ion2_radius,
-        'distance': distance,
-        'parameters': {
-            'distance_nd': distance / a_tilde,
-            'a_tilde': a_tilde,
-            'sigma1': sigma1,
-            'sigma2': sigma2,
-            'f': f,
-            'a1': a1,
-            'a2': a2
-        }
-    }
 
 def calculate_electronic_susceptibility(csts, volume_fractions):
     """Calculate electronic susceptibility"""
@@ -262,7 +121,7 @@ def vol_f_mix_non_eq(us, csts, bulk_volume_fractions, delPhiOr, delPhiEl):
     
     return volF
 
-def calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, D, ind, uGuess, dpGuess, geom, errTol=1e-8):
+def calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, D, ind, uGuess, dpGuess, grid_geometry, errTol=1e-8):
     """Calculate equilibrium field at a point for ion pair"""
     fields = np.zeros(len(bulk_volume_fractions) + 7)
     
@@ -305,7 +164,7 @@ def calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, D, ind, u
     volFFinal = vol_f_mix(uGuess, csts, bulk_volume_fractions, dpOut)
     
     # Vacuum correction
-    vacCorrOrig = csts['q'][0]**2 / (2 * (geom['r1'].flat[ind]**4)) + csts['q'][1]**2 / (2 * geom['r2'].flat[ind]**4)
+    vacCorrOrig = csts['q'][0]**2 / (2 * (grid_geometry['r1'].flat[ind]**4)) + csts['q'][1]**2 / (2 * grid_geometry['r2'].flat[ind]**4)
     vacCorr = 0
     
     # Fill output fields
@@ -314,14 +173,14 @@ def calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, D, ind, u
     fields[2] = uGuess
     fields[3] = dpOut
     fields[4] = calculate_electronic_susceptibility(csts, volFFinal)
-    fields[5] = geom['H'].flat[ind].item() * (csts['Gcoeff'] * ((1/2 + calculate_electronic_susceptibility(csts, volFFinal) + calculate_orientational_susceptibility(csts, volFFinal, dpOut)) * (dpOut**2) - vacCorr) 
+    fields[5] = grid_geometry['H'].flat[ind].item() * (csts['Gcoeff'] * ((1/2 + calculate_electronic_susceptibility(csts, volFFinal) + calculate_orientational_susceptibility(csts, volFFinal, dpOut)) * (dpOut**2) - vacCorr) 
                                         - 2*np.pi*csts['aRat']*uGuess - 2*np.pi*np.sum((volFFinal - bulk_volume_fractions) * csts['scaleA3']))
     fields[6:6+len(bulk_volume_fractions)] = volFFinal
-    fields[8] = geom['H'].flat[ind] * csts['Gcoeff'] * vacCorrOrig
+    fields[8] = grid_geometry['H'].flat[ind] * csts['Gcoeff'] * vacCorrOrig
     
     return fields
 
-def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dpOr, u, volume_fractions, bulk_volume_fractions, geom):
+def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dpOr, u, volume_fractions, bulk_volume_fractions, grid_geometry):
     """Calculate non-equilibrium field at a point for ion pair"""
     fields = np.zeros(10)
     
@@ -353,21 +212,21 @@ def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dp
     
     fields[0] = dpElMag
     
-    vacCorrOrig = csts['qf'][0]**2 / (2 * geom['r1'].flat[ind]**4) + csts['qf'][1]**2 / (2 * geom['r2'].flat[ind]**4)
+    vacCorrOrig = csts['qf'][0]**2 / (2 * grid_geometry['r1'].flat[ind]**4) + csts['qf'][1]**2 / (2 * grid_geometry['r2'].flat[ind]**4)
     vacCorr = 0
     
-    fields[1] = geom['H'].flat[ind] * (csts['Gcoeff'] * ((1/2 + chiEl) * dpElMag**2 + chiOr * dpOr**2 - vacCorr)
+    fields[1] = grid_geometry['H'].flat[ind] * (csts['Gcoeff'] * ((1/2 + chiEl) * dpElMag**2 + chiOr * dpOr**2 - vacCorr)
                                         - 2*np.pi*np.sum(csts['aRatVs'] * us * volume_fractions) - 2*np.pi*np.sum((volume_fractions - bulk_volume_fractions) * csts['scaleA3']))
     
-    fields[2] = geom['H'].flat[ind] * (csts['Gcoeff'] * ((1/2 + chiEl + chiOr) * dpOr**2 - vacCorr)
+    fields[2] = grid_geometry['H'].flat[ind] * (csts['Gcoeff'] * ((1/2 + chiEl + chiOr) * dpOr**2 - vacCorr)
                                         - 2*np.pi*csts['aRat']*u - 2*np.pi*np.sum((volume_fractions - bulk_volume_fractions) * csts['scaleA3']))
     
     fields[3] = us[0] if len(us) > 0 else 0
-    fields[8] = geom['H'].flat[ind] * csts['Gcoeff'] * vacCorr
+    fields[8] = grid_geometry['H'].flat[ind] * csts['Gcoeff'] * vacCorr
     
     return fields
 
-def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_points = 23, tau_points = 23, varargin='plot'):
+def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_points = 23, tau_points = 23):
     """Calculate solvation free energy for ion pair"""
     sigma_points = sigma_points
     tau_points = tau_points
@@ -387,7 +246,7 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
     a2 = aIon[1]
     
     # Scaling
-    grid = construct_bispherical_grid(a1, a2, d, sigma_points, tau_points)
+    grid = geometry.construct_bispherical_grid(a1, a2, d, sigma_points, tau_points)
     a_tilde = grid['parameters']['a_tilde']
     a1 = grid['parameters']['a1']
     a2 = grid['parameters']['a2']
@@ -460,7 +319,7 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
     Df = {'Dx': Dx_f, 'Dz': Dz_f}
     
     # Geometry structure
-    geometry = {
+    grid_geometry = {
         'a': f, 'a1': a1, 'a2': a2, 'd': d, 'v': v,
         'mu': sigma, 'eta': tau,
         'mu_gap': sigma[0, 1] - sigma[0, 0],
@@ -489,7 +348,7 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
     # Main calculation loop
     for i in tqdm(range(len(DSortInd)), desc="Calculating field points"):
         
-        fieldEq = calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, Di, DSortInd[i], uGuess, dpGuess, geometry)
+        fieldEq = calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, Di, DSortInd[i], uGuess, dpGuess, grid_geometry)
         
         chiOr = fieldEq[0]
         chiOrEq.flat[DSortInd[i]] = chiOr
@@ -504,7 +363,7 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
         vfTot = fieldEq[6:6+len(bulk_volume_fractions)]
         
         fieldNonEq = calculate_nonequilibrium_fields_at_point(csts, Di, Df, DSortInd[i], chiOr, chiEl, 
-                                                        dpGuess, uGuess, vfTot, bulk_volume_fractions, geometry)
+                                                        dpGuess, uGuess, vfTot, bulk_volume_fractions, grid_geometry)
         
         Gmat.flat[DSortInd[i]] = fieldNonEq[1]
     
@@ -515,7 +374,7 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
     # Calculate solvation free energy
-    G_solv = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * geometry['eta_gap'] * geometry['mu_gap'] - vacCorrDim) / KCALBETA
+    G_solv = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid_geometry['eta_gap'] * grid_geometry['mu_gap'] - vacCorrDim) / KCALBETA
     
     X = x * a_tilde * 1e10
     Z = z * a_tilde * 1e10
@@ -637,7 +496,7 @@ def reorg_mix_pair(solvents, ionsR, ionsP, bulk_volume_fractions, dIn, sigma_poi
         a2 = aIon[1]
         
         # Scaling
-        grid = construct_bispherical_grid(a1, a2, dIn, sigma_points, tau_points)
+        grid = geometry.construct_bispherical_grid(a1, a2, dIn, sigma_points, tau_points)
         a_tilde = grid['parameters']['a_tilde']
         a1 = grid['parameters']['a1']
         a2 = grid['parameters']['a2']
@@ -708,7 +567,7 @@ def reorg_mix_pair(solvents, ionsR, ionsP, bulk_volume_fractions, dIn, sigma_poi
             }
         
         # Geometry structure
-        geometry = {
+        grid_geometry = {
             'a': f, 'a1': a1, 'a2': a2, 'd': d, 'v': v,
             'mu': sigma, 'eta': tau,
             'mu_gap': sigma[0, 1] - sigma[0, 0],
@@ -732,9 +591,9 @@ def reorg_mix_pair(solvents, ionsR, ionsP, bulk_volume_fractions, dIn, sigma_poi
         # Main calculation loop
         for i in tqdm(range(len(DSortInd)), desc="Calculating field points"):            
             if ind == 0:
-                fieldEq = calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, Di, DSortInd[i], uGuess, dpGuess, geometry, 1e-4)
+                fieldEq = calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, Di, DSortInd[i], uGuess, dpGuess, grid_geometry, 1e-4)
             else:
-                fieldEq = calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, Df, DSortInd[i], uGuess, dpGuess, geometry, 1e-4)
+                fieldEq = calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, Df, DSortInd[i], uGuess, dpGuess, grid_geometry, 1e-4)
             
             chiOr = fieldEq[0]
             uGuess = fieldEq[2]
@@ -745,7 +604,7 @@ def reorg_mix_pair(solvents, ionsR, ionsP, bulk_volume_fractions, dIn, sigma_poi
             
             if ind == 0:
                 fieldNonEq = calculate_nonequilibrium_fields_at_point(csts, Di, Df, DSortInd[i], chiOr, chiEl,
-                                                                dpGuess, uGuess, vfTot, bulk_volume_fractions, geometry)
+                                                                dpGuess, uGuess, vfTot, bulk_volume_fractions, grid_geometry)
                 Gmat.flat[DSortInd[i]] = fieldNonEq[1]
         
         # Vacuum correction
@@ -755,7 +614,7 @@ def reorg_mix_pair(solvents, ionsR, ionsP, bulk_volume_fractions, dIn, sigma_poi
             # vacCorrN = qf[0]**2 / (2 * a1) + qf[1]**2 / (2 * a2)
             vacCorrNDim = vacCorrN * csts['Gvaccoeff']
             
-            G_N = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * geometry['eta_gap'] * geometry['mu_gap'] - vacCorrNDim) / KCALBETA
+            G_N = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid_geometry['eta_gap'] * grid_geometry['mu_gap'] - vacCorrNDim) / KCALBETA
             print(f'G_N = {G_N}')
         else:
             vacCorrP = qf[0]**2 / (2 * a1) + qf[1]**2 / (2 * a2) - qf[1]**2 / (4 * d) * ((a1 * d) / (d**2 - a1**2) - np.arctanh(a1 / d)) \
@@ -763,8 +622,8 @@ def reorg_mix_pair(solvents, ionsR, ionsP, bulk_volume_fractions, dIn, sigma_poi
             # vacCorrP = qf[0]**2 / (2 * a1) + qf[1]**2 / (2 * a2)
             vacCorrPDim = vacCorrP * csts['Gvaccoeff']
             
-            G_P_iso = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * geometry['eta_gap'] * geometry['mu_gap']) / KCALBETA
-            G_P = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * geometry['eta_gap'] * geometry['mu_gap'] - vacCorrPDim) / KCALBETA
+            G_P_iso = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid_geometry['eta_gap'] * grid_geometry['mu_gap']) / KCALBETA
+            G_P = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid_geometry['eta_gap'] * grid_geometry['mu_gap'] - vacCorrPDim) / KCALBETA
             print(f'G_P = {G_P}')
             print("apple")
     
