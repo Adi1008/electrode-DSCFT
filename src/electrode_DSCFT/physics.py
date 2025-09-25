@@ -154,8 +154,7 @@ def calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, D, ind, u
             flag = 1
         
         if count % 100000000 == 0:
-            print('failed')
-            break
+            raise RuntimeError("Failed to converge")
     
     # Final calculations
     dpOut = dp_eq_mix(csts, D, ind, volF, dpGuess)
@@ -331,7 +330,9 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
     }
     
     # Initialize arrays
-    vf = np.zeros_like(sigma)
+    volume_fractions_grids = {
+        solvent.name: np.zeros_like(sigma) for solvent in solvents
+    }
     Gmat = np.zeros_like(sigma)
     dpEq = np.zeros_like(sigma)
     epsEq = np.zeros_like(sigma)
@@ -359,9 +360,15 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
         chiEl = fieldEq[4]
         chiElEq.flat[DSortInd[i]] = chiEl
         Gmat.flat[DSortInd[i]] = fieldEq[5]
-        vf.flat[DSortInd[i]] = fieldEq[6]
+        # volume_fractions_grids.flat[DSortInd[i]] = fieldEq[6]
         vfTot = fieldEq[6:6+len(bulk_volume_fractions)]
-        
+        # Populate the dictionary for the current grid point
+        for i_solvent, solvent in enumerate(solvents):
+            # Get the volume fraction for this solvent
+            current_vf = vfTot[i_solvent]
+            # Assign it to the correct grid point in the correct 2D array
+            volume_fractions_grids[solvent.name].flat[DSortInd[i]] = current_vf
+
         fieldNonEq = calculate_nonequilibrium_fields_at_point(csts, Di, Df, DSortInd[i], chiOr, chiEl, 
                                                         dpGuess, uGuess, vfTot, bulk_volume_fractions, grid_geometry)
         
@@ -378,9 +385,9 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
     
     X = x * a_tilde * 1e10
     Z = z * a_tilde * 1e10
-    V = vf
+    V = volume_fractions_grids
     
-    fields = {'volume_fractions': vf, 'Gmat': Gmat, 'dpEq': dpEq, 'epsEq': epsEq, 'chiOrEq': chiOrEq, 'chiElEq': chiElEq}
+    fields = {'volume_fractions': volume_fractions_grids, 'Gmat': Gmat, 'dpEq': dpEq, 'epsEq': epsEq, 'chiOrEq': chiOrEq, 'chiElEq': chiElEq}
     
     return G_solv, grid, fields
 
@@ -625,7 +632,6 @@ def calculate_reorganization_energy(solvents, ionsR, ionsP, bulk_volume_fraction
             G_P_iso = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid_geometry['eta_gap'] * grid_geometry['mu_gap']) / KCALBETA
             G_P = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid_geometry['eta_gap'] * grid_geometry['mu_gap'] - vacCorrPDim) / KCALBETA
             print(f'G_P = {G_P}')
-            print("apple")
     
     lambda_reorg = G_N - G_P
     print(f'lambda = {lambda_reorg}')
