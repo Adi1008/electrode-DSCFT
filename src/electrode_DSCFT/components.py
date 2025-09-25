@@ -15,6 +15,40 @@ def _load_yaml(filename):
 SOLVENT_DATA = _load_yaml("solvents.yaml").get("solvents", {})
 ION_DATA = _load_yaml("ions.yaml").get("ions", {})
 
+def print_available_solvents(include_details: bool = False):
+    """List all available solvents in the library."""
+    title = "Available Solvents"
+    print(title + "\n" + "=" * len(title) + "\n" + ", ".join(sorted(SOLVENT_DATA.keys())) + "\n")
+    
+    if include_details:
+        subheader = "Detailed Solvent Properties"
+        print(subheader + "\n" + "=" * len(subheader))
+        print("Units: dipole_moment (Debye), molecular_volume (Å³), polarizability (Å³)" + "\n" + "-" * 80)
+        
+        for solvent in sorted(SOLVENT_DATA.keys()):
+            data = SOLVENT_DATA[solvent]
+            print(f"{solvent:<12} | ", end="")
+            print(f"dipole: {data['dipole_moment']:<6.3f} | ", end="")
+            print(f"volume: {data['molecular_volume']:<8.2f} | ", end="")
+            print(f"polarizability: {data['polarizability']:<8.3f}")
+        print()
+
+def print_available_ions(include_details: bool = False):
+    """List all available ions in the library."""
+    title = "Available Ions"
+    print(title + "\n" + "=" * len(title) + "\n" + ", ".join(sorted(ION_DATA.keys())) + "\n")
+
+    if include_details:
+        subheader = "Detailed Ion Properties"
+        print(subheader + "\n" + "=" * len(subheader))
+        print("Units: charge (e), radius (Å)" + "\n" + "-" * 50)
+        
+        for ion in sorted(ION_DATA.keys()):
+            data = ION_DATA[ion]
+            print(f"{ion:<12} | ", end="")  # Removed .title()
+            print(f"charge: {data['charge']:<d} | ", end="")
+            print(f"radius: {data['radius']:.3f} Å")
+        print()
 
 class Solvent:
     """Solvent with library lookup or custom properties"""
