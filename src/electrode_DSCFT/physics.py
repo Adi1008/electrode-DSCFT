@@ -477,6 +477,11 @@ def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dp
 
 def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_points = 23, tau_points = 23):
     """Calculate solvation free energy for ion pair"""
+    
+    # if volume fractions do not sum to 1, raise exception
+    if np.sum(bulk_volume_fractions) > 1.0 + 1e-8:
+        raise ValueError("Volume fractions must sum to exactly 1.")
+    
     sigma_points = sigma_points
     tau_points = tau_points
     
