@@ -1,11 +1,7 @@
 
-# tests/test_physics.py
+# tests/test_geometry.py
 """
-Hardcoded regression tests for bispherical geometry calculations.
-
-These cases were generated offline and snapshot into this file from
-`bispherical_testing.csv` on 2025-09-11. The CSV is *not*
-required at test time.
+Hardcoded tests for bispherical geometry calculations.
 
 Columns captured per case:
     R1, R2, d (real units)
@@ -18,16 +14,14 @@ Notes:
       (1) we verify a_tilde directly,
       (2) we verify (sigma1, sigma2, f  ) directly,
       (3) we verify non-dimensionalization against the stored a_tilde.
-    - Tolerances are conservative to accommodate floating point noise.
 """
 
 import numpy as np
 import pytest
 import matplotlib
-matplotlib.use("Agg")  # No GUI during tests
 
 # Package under test — adjust if your layout differs.
-from electrode_DSCFT import physics
+from electrode_DSCFT import geometry
 
 # --- Snapshot of vetted cases for the geometry ---
 CASES = [
@@ -46,10 +40,9 @@ def _idfn(case):
 RTOL = 1e-8
 ATOL = 1e-10
 
-
 @pytest.mark.parametrize("case", CASES, ids=_idfn)
 def test_calculate_a_tilde(case):
-    got = physics.calculate_a_tilde(case["R1"], case["R2"])
+    got = geometry.calculate_a_tilde(case["R1"], case["R2"])
     assert np.isclose(got, case["a_tilde"], rtol=RTOL, atol=ATOL), (
         f"a_tilde mismatch: got {got}, expected {case['a_tilde']}"
     )
@@ -57,7 +50,7 @@ def test_calculate_a_tilde(case):
 
 @pytest.mark.parametrize("case", CASES, ids=_idfn)
 def test_bispherical_parameters(case):
-    sigma1, sigma2, f = physics.calculate_bispherical_parameters(
+    sigma1, sigma2, f = geometry.calculate_bispherical_parameters(
         case["R1"], case["R2"], case["d"]
     )
     assert np.isclose(sigma1, case["sigma1"], rtol=RTOL, atol=ATOL), (
