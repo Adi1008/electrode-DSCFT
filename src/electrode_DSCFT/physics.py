@@ -488,7 +488,7 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
     tau_points = tau_points
 
     if include_image_charge:
-        ion2 = components.Ion(charge=-ion1.charge, radius=ion2.radius_angstroms, name=f'mirror_{ion1.name}')
+        ion2 = components.Ion(charge=-ion1.charge, radius=ion1.radius_angstroms, name=f'mirror_{ion1.name}')
     else:
         ion2 = components.Ion(charge=0, radius=ion2.radius_angstroms)
 
@@ -680,7 +680,7 @@ def plot_field(
 
     def _add_ions(ax):
         ion1 = plt.Circle((0, grid['ion1_center_z']), grid['ion1_radius']*1e10, color='white')
-        ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, color='red')
+        ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, color='white', fill=False, linestyle='dashed')
         ax.add_artist(ion1)
         ax.add_artist(ion2)
 
@@ -722,6 +722,8 @@ def plot_field(
             else: ax.set_ybound(-10, 10)
 
             ax.set_aspect('equal'); ax.grid(False)
+            
+            ax.add_patch(plt.Rectangle((0, -10), 10, 10, color='gray'))
             _add_ions(ax)
 
         # One shared colorbar based on shared norm + cmap
@@ -756,6 +758,7 @@ def plot_field(
         if y_range: ax.set_ybound(*y_range)
         else: ax.set_ybound(-10, 10)
         ax.set_aspect('equal'); ax.grid(False)
+        ax.add_patch(plt.Rectangle((0, -10), 10, 10, color='gray'))
         _add_ions(ax)
 
         if title:
