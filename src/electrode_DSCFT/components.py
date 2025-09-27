@@ -127,4 +127,4 @@ class Ion:
         return self._charge
     
     def __repr__(self):
-        return f"Ion(name='{self.name}', charge={self.charge}, radius={self.radius} Å)"
+        return f"Ion(name='{self.name}', charge={self.charge}, radius={self.radius_si} Å)"
