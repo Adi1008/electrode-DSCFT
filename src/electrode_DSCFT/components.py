@@ -79,7 +79,22 @@ class Solvent:
     def name(self):
         """Return the name of the solvent."""
         return self._name
-    
+
+    @property
+    def dipole_moment_D(self):
+        """Dipole moment in Debye"""
+        return self._dipole_moment
+
+    @property
+    def molecular_volume_A3(self):
+        """Volume in Å³"""
+        return self._molecular_volume
+
+    @property
+    def polarizability_A3(self):
+        """Polarizability in Å³"""
+        return self._polarizability
+
     @property
     def dipole_moment_si(self):
         """Dipole moment in C*m"""
@@ -94,6 +109,11 @@ class Solvent:
     def polarizability_si(self):
         """Polarizability in F*m^2"""
         return self._polarizability * 1e-39 / 8.988
+
+    def __repr__(self):
+        return (f"Solvent(name='{self.name}', dipole_moment={self.dipole_moment_D} D, "
+                f"molecular_volume={self.molecular_volume_A3} Å³, "
+                f"polarizability={self.polarizability_A3} Å³)")
 
 
 class Ion:
@@ -120,6 +140,11 @@ class Ion:
         return self._name
     
     @property
+    def radius_angstroms(self):
+        """Return the radius in angstroms"""
+        return self._radius
+
+    @property
     def radius_si(self):
         """Return the radius in meters"""
         return self._radius * 1e-10
@@ -130,4 +155,4 @@ class Ion:
         return self._charge
     
     def __repr__(self):
-        return f"Ion(name='{self.name}', charge={self.charge}, radius={self.radius_si} Å)"
+        return f"Ion(name='{self.name}', charge={self.charge}, radius={self.radius_angstroms} Å)"
