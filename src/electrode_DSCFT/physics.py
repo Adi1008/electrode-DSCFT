@@ -475,7 +475,7 @@ def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dp
     
     return fields
 
-def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_points = 23, tau_points = 23, include_image_charge = True):
+def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 100, tau_points = 100, include_image_charge = True):
     """Calculate solvation free energy for ion pair"""
     
     print("on the electrode conversion branch")
@@ -488,11 +488,11 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
     tau_points = tau_points
 
     if include_image_charge:
-        ion2 = components.Ion(charge=-ion1.charge, radius=ion1.radius_angstroms, name=f'mirror_{ion1.name}')
+        image_charge = components.Ion(charge=-ion.charge, radius=ion.radius_angstroms, name=f'mirror_{ion.name}')
     else:
-        ion2 = components.Ion(charge=0, radius=ion2.radius_angstroms)
+        image_charge = components.Ion(charge=0, radius=image_charge.radius_angstroms)
 
-    ions = [ion1, ion2]
+    ions = [ion, image_charge]
 
     # Get solvent properties
     alpha = np.array([solvent.polarizability_si for solvent in solvents])
@@ -507,7 +507,7 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
     a2 = aIon[1]
     
     # Scaling
-    grid = geometry.construct_bispherical_grid(ion1, ion2, d, sigma_points, tau_points)
+    grid = geometry.construct_bispherical_grid(ion, image_charge, d, sigma_points, tau_points)
     a_tilde = grid['parameters']['a_tilde']
     a1 = grid['parameters']['a1']
     a2 = grid['parameters']['a2']
