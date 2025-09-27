@@ -475,8 +475,10 @@ def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dp
     
     return fields
 
-def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_points = 23, tau_points = 23):
+def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_points = 23, tau_points = 23, include_image_charge = True):
     """Calculate solvation free energy for ion pair"""
+    
+    print("on the electrode conversion branch")
     
     # if volume fractions do not sum to 1, raise exception
     if np.sum(bulk_volume_fractions) > 1.0 + 1e-8:
@@ -484,7 +486,12 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
     
     sigma_points = sigma_points
     tau_points = tau_points
-    
+
+    if include_image_charge:
+        ion2 = components.Ion(charge=-ion1.charge, radius=ion2.radius_angstroms, name=f'mirror_{ion1.name}')
+    else:
+        ion2 = components.Ion(charge=0, radius=ion2.radius_angstroms)
+
     ions = [ion1, ion2]
 
     # Get solvent properties
@@ -673,7 +680,7 @@ def plot_field(
 
     def _add_ions(ax):
         ion1 = plt.Circle((0, grid['ion1_center_z']), grid['ion1_radius']*1e10, color='white')
-        ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, color='white')
+        ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, color='red')
         ax.add_artist(ion1)
         ax.add_artist(ion2)
 
