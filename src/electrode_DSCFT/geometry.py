@@ -51,6 +51,11 @@ def calculate_bispherical_parameters(
         - sigma2: boundary parameter for ion 2  
         - f: focal length in dimensionless units
     """
+    
+    # if distance is not greater than sum of radii, raise exception
+    if distance <= ion1_radius + ion2_radius:
+        raise ValueError(f"The sum of the radii is {ion1_radius + ion2_radius}. The center-to-center distance between the two ions must be greater than the sum of the ion radii, but you entered {distance}, which is less.")
+
     # Non-dimensionalize
     a_tilde = calculate_a_tilde(ion1_radius, ion2_radius)
     a1 = ion1_radius / a_tilde

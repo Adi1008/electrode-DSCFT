@@ -88,3 +88,8 @@ def test_sign_conventions(case):
     assert case["sigma1"] > 0, "Expected sigma1 > 0"
     assert case["sigma2"] < 0, "Expected sigma2 < 0"
     assert case["f"] > 0, "Expected focal length f > 0"
+    
+def test_distance_is_greater_than_radii():
+    """Test that an error is raised if the distance is not greater than the sum of the radii."""
+    with pytest.raises(ValueError, match="The center-to-center distance between the two ions must be greater than the sum of the ion radii."):
+        geometry.calculate_bispherical_parameters(1.0, 1.0, 1.5)
