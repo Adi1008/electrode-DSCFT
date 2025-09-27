@@ -32,6 +32,7 @@ def print_available_solvents(include_details: bool = False):
             print(f"volume: {data['molecular_volume']:<8.2f} | ", end="")
             print(f"polarizability: {data['polarizability']:<8.3f}")
         print()
+    print("Note: you can create custom solvents by passing properties as keyword arguments to the Solvent class.\nFor example: custom_solvent = Solvent(name='custom_solvent', dipole_moment=2.5, molecular_volume=50.0, polarizability=3.0)\n")
 
 def print_available_ions(include_details: bool = False):
     """List all available ions in the library."""
@@ -49,6 +50,8 @@ def print_available_ions(include_details: bool = False):
             print(f"charge: {data['charge']:<d} | ", end="")
             print(f"radius: {data['radius']:.3f} Å")
         print()
+        print("Note: you can create custom ions by passing properties as keyword arguments to the Ion class.\nFor example: custom_ion = Ion(name='custom_ion', charge=1, radius=1.0)\n")
+
 
 class Solvent:
     """Solvent with library lookup or custom properties"""
