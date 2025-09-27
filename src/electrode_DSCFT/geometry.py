@@ -41,7 +41,7 @@ def calculate_bispherical_parameters(
     ion2_radius : float
         Radius of second ion in Angstroms
     distance : float
-        Distance between ion centers in Angstroms
+        Distance between center of ion and electrode surface in Angstroms
         
     Returns
     -------
@@ -51,6 +51,8 @@ def calculate_bispherical_parameters(
         - sigma2: boundary parameter for ion 2  
         - f: focal length in dimensionless units
     """
+    
+    distance = distance * 2
     
     # if distance is not greater than sum of radii, raise exception
     if distance <= ion1_radius + ion2_radius:
