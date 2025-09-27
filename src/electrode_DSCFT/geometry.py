@@ -72,8 +72,8 @@ def calculate_bispherical_parameters(
     return sigma1, sigma2, f
 
 def construct_bispherical_grid(
-    ion1_radius: float,
-    ion2_radius: float,
+    ion1,
+    ion2,
     distance: float,
     sigma_points: int = 100,
     tau_points: int = 200
@@ -103,6 +103,9 @@ def construct_bispherical_grid(
         - ion1_center_z, ion2_center_z: ion center positions in Angstroms
         - parameters: dict with a_tilde, sigma1, sigma2, f, etc.
     """
+    ion1_radius = ion1.radius_si
+    ion2_radius = ion2.radius_si
+    
     # Calculate parameters
     a_tilde = calculate_a_tilde(ion1_radius, ion2_radius)
     distance = distance * 1e-10
@@ -136,6 +139,8 @@ def construct_bispherical_grid(
         'z_nd': z,
         'x': x_angstrom,
         'z': z_angstrom,
+        'ion1_charge': ion1.charge,
+        'ion2_charge': ion2.charge,
         'ion1_center_z': ion1_center_z,
         'ion2_center_z': ion2_center_z,
         'ion1_radius': ion1_radius,

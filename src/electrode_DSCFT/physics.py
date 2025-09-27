@@ -507,7 +507,7 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
     a2 = aIon[1]
     
     # Scaling
-    grid = geometry.construct_bispherical_grid(a1, a2, d, sigma_points, tau_points)
+    grid = geometry.construct_bispherical_grid(ion1, ion2, d, sigma_points, tau_points)
     a_tilde = grid['parameters']['a_tilde']
     a1 = grid['parameters']['a1']
     a2 = grid['parameters']['a2']
@@ -682,9 +682,11 @@ def plot_field(
 
     def _add_ions(ax):
         ion1 = plt.Circle((0, grid['ion1_center_z']), grid['ion1_radius']*1e10, color='white')
-        ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, color='white', fill=False, linestyle='dashed')
         ax.add_artist(ion1)
-        ax.add_artist(ion2)
+        
+        if grid['ion2_charge'] != 0:
+            ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, color='white', fill=False, linestyle='dashed')
+            ax.add_artist(ion2)
 
     X = grid['x'].ravel()
     Z = grid['z'].ravel()
