@@ -1,12 +1,15 @@
 # src/electrode_DSCFT/physics.py
 
-import numpy as np
+from typing import Dict, Optional, Tuple
 import matplotlib.pyplot as plt
-from typing import Tuple, Optional, Dict
-from matplotlib import rc
+import matplotlib.tri as mtri
+from matplotlib import colors, rc
+from matplotlib.cm import ScalarMappable
+import numpy as np
 from scipy.integrate import trapezoid
-from tqdm import tqdm
 from scipy.optimize import fmin
+from tqdm import tqdm
+
 from electrode_DSCFT import constants, geometry, components
 
 TEMP = constants.TEMP
@@ -638,10 +641,16 @@ def calculate_fields(solvents, ion1, ion2, bulk_volume_fractions, d, sigma_point
     
     return G_solv, grid, fields
 
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.tri as mtri
+from matplotlib import rc, colors
+from typing import Dict, Optional, Tuple
+
 def plot_field(
     grid: Dict[str, np.ndarray],
-    field_values: np.ndarray,
-    title: str = "Latex3",
+    field_values,
+    title: str = None,
     cmap: str = 'viridis',
     num_levels: int = 200,
     x_range: Optional[Tuple[float, float]] = None,
@@ -649,75 +658,97 @@ def plot_field(
     colorbar_label: Optional[str] = None
 ):
     """
-    Plot a field on the bispherical grid.
-    
-    Parameters
-    ----------
-    grid : dict
-        Grid dictionary from construct_bispherical_grid
-    field_values : np.ndarray
-        Field values at each grid point
-    title : str
-        Plot title
-    cmap : str
-        Colormap name
-    levels : int
-        Number of contour levels
-    x_range : tuple, optional
-        (xmin, xmax) in Angstroms
-    y_range : tuple, optional  
-        (ymin, ymax) in Angstroms
-    colorbar_label : str, optional
-        Label for colorbar
-    show_ions : bool
-        Whether to draw ion circles
-        
-    Returns
-    -------
-    plt.Figure
-        The matplotlib figure
+    Plot a field on the bispherical grid. If `field_values` is a dict of
+    {name: array}, plot each field side by side with a single shared colorbar.
+    Returns the matplotlib Figure.
     """
 
     rc('font', **{'family': 'serif', 'serif': ['Computer Modern']})
     rc('text', usetex=True)
-    
-    fig, ax = plt.subplots(figsize=(5, 4))
-    
-    X = grid['x'].flatten()
-    Z = grid['z'].flatten()
-    V = field_values.flatten()
 
-    # # create a mask so that tricontourf does not interpolate within the ions
-    # # help from https://stackoverflow.com/questions/42426095/
-    # triang = tri.Triangulation(X, Z)
-    # x2 = X[triang.triangles].mean(axis=1)
-    # z2 = Z[triang.triangles].mean(axis=1)
-    # cond1 = (x2**2 + (z2 - grid['ion1_center_z'])**2) > (grid['ion1_radius']*1e10)**2
-    # cond2 = (x2**2 + (z2 - grid['ion2_center_z'])**2) > (grid['ion2_radius']*1e10)**2
-    # mask = np.where(cond1 & cond2, True, False)
-    # triang.set_mask(~mask)
-    
-    levels = np.linspace(0, 1, 201, endpoint=True)
-    colorbar_tickmarks = np.linspace(0, 1, 6, endpoint=True)
+    def _add_ions(ax):
+        ion1 = plt.Circle((0, grid['ion1_center_z']), grid['ion1_radius']*1e10, color='white')
+        ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, color='white')
+        ax.add_artist(ion1)
+        ax.add_artist(ion2)
 
-    plt.tricontourf(X, Z, V, levels=200, cmap='viridis', vmin=0, vmax=1)
-    cbar = plt.colorbar(plt.tricontourf(X, Z, V, levels=levels, cmap='viridis', vmin=0, vmax=1))
-    cbar.set_ticks(colorbar_tickmarks)
-    # plt.clim(0, 1)
-    plt.xlabel(r'$x$ (Å)')
-    plt.ylabel(r'$z$ (Å)')
-    ax.set_aspect('equal')
-    ax.set_xbound(lower=0, upper=10)
-    ax.set_ybound(lower=-10, upper=10)
-    plt.grid(False)
+    X = grid['x'].ravel()
+    Z = grid['z'].ravel()
 
-    # add white circles for the ions
-    ion1_circle = plt.Circle((0, grid['ion1_center_z']), grid['ion1_radius']*1e10, color='white')
-    ion2_circle = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, color='white')
-    ax.add_artist(ion1_circle)
-    ax.add_artist(ion2_circle)
-    
-    return fig
+    # ---------- MULTI-FIELD ----------
+    if isinstance(field_values, dict):
+        names = list(field_values.keys())
+        n = len(names)
+
+        norm = colors.Normalize(vmin=0, vmax=1)
+        levels = np.linspace(0, 1, num_levels)
+        ticks = np.linspace(0, 1, 6)
+
+        fig, axs = plt.subplots(
+            1, n, 
+            figsize=(2.4*n, 4),
+            sharey=True, 
+            constrained_layout=True
+        )
+        if n == 1:
+            axs = [axs]
+
+        triang = mtri.Triangulation(X, Z)
+
+        for ax, name in zip(axs, names):
+            V = np.asarray(field_values[name]).ravel()
+            ax.tricontourf(triang, V, levels=levels, cmap=cmap, norm=norm, vmin=0, vmax=1)
+
+            ax.set_title(str(name))
+            ax.set_xlabel(r'$x$ (Å)')
+            if ax is axs[0]:
+                ax.set_ylabel(r'$z$ (Å)')
+
+            if x_range: ax.set_xbound(*x_range)
+            else: ax.set_xbound(0, 10)
+            if y_range: ax.set_ybound(*y_range)
+            else: ax.set_ybound(-10, 10)
+
+            ax.set_aspect('equal'); ax.grid(False)
+            _add_ions(ax)
+
+        # One shared colorbar based on shared norm + cmap
+        sm = ScalarMappable(norm=norm, cmap=cmap)
+        sm.set_array([])
+        cbar = fig.colorbar(sm, ax=axs, location='right', pad=0.02)
+        cbar.set_ticks(ticks)
+        if colorbar_label:
+            cbar.set_label(colorbar_label)
+
+        if title:
+            fig.suptitle(title, y=1.02)
+        return fig
+    # ---------- SINGLE-FIELD ----------
+    else:
+        fig, ax = plt.subplots(figsize=(5, 4))
+        V = np.asarray(field_values).ravel()
+        norm = colors.Normalize(vmin=0, vmax=1)
+        levels = np.linspace(0, 1, num_levels)
+        ticks = np.linspace(0, 1, 6)
+
+        triang = mtri.Triangulation(X, Z)
+        cs = ax.tricontourf(triang, V, levels=levels, cmap=cmap, norm=norm, vmin=0, vmax=1)
+        cbar = fig.colorbar(cs, ax=ax)
+        cbar.set_ticks(ticks)
+        if colorbar_label:
+            cbar.set_label(colorbar_label)
+
+        ax.set_xlabel(r'$x$ (Å)'); ax.set_ylabel(r'$z$ (Å)')
+        if x_range: ax.set_xbound(*x_range)
+        else: ax.set_xbound(0, 10)
+        if y_range: ax.set_ybound(*y_range)
+        else: ax.set_ybound(-10, 10)
+        ax.set_aspect('equal'); ax.grid(False)
+        _add_ions(ax)
+
+        if title:
+            ax.set_title(title)
+        return fig
 
 def calculate_reorganization_energy(solvents, ionsR, ionsP, bulk_volume_fractions, dIn, sigma_points=23, tau_points=23):
     """Calculate reorganization energy for charge transfer"""
