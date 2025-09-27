@@ -114,7 +114,7 @@ def construct_bispherical_grid(
     
     # Create grid
     tau_vals = np.linspace(np.pi, 0, tau_points)
-    sigma_vals = np.linspace(sigma1, sigma2, sigma_points)
+    sigma_vals = np.linspace(sigma1, 1e-5, sigma_points, endpoint=True)
     sigma, tau = np.meshgrid(sigma_vals, tau_vals)
     
     # Transform to Cartesian (dimensionless)
