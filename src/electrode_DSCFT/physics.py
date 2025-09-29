@@ -478,8 +478,6 @@ def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dp
 def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 100, tau_points = 100, include_image_charge = True):
     """Calculate solvation free energy for ion pair"""
     
-    print("on the electrode conversion branch")
-    
     # if volume fractions do not sum to 1, raise exception
     if np.sum(bulk_volume_fractions) > 1.0 + 1e-8:
         raise ValueError("Volume fractions must sum to exactly 1.")
@@ -490,7 +488,7 @@ def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 100
     if include_image_charge:
         image_charge = components.Ion(charge=-ion.charge, radius=ion.radius_angstroms, name=f'mirror_{ion.name}')
     else:
-        image_charge = components.Ion(charge=0, radius=image_charge.radius_angstroms)
+        image_charge = components.Ion(charge=0, radius=ion.radius_angstroms)
 
     ions = [ion, image_charge]
 
@@ -659,7 +657,7 @@ import matplotlib.tri as mtri
 from matplotlib import rc, colors
 from typing import Dict, Optional, Tuple
 
-def plot_field(
+def plot_volume_fractions(
     grid: Dict[str, np.ndarray],
     field_values,
     title: str = None,
@@ -768,6 +766,68 @@ def plot_field(
         if title:
             ax.set_title(title)
         return fig
+    
+def plot_field(
+    grid: Dict[str, np.ndarray],
+    field_values,
+    title: str = None,
+    cmap: str = 'viridis',
+    num_levels: int = 200,
+    x_range: Optional[Tuple[float, float]] = None,
+    y_range: Optional[Tuple[float, float]] = None,
+    colorbar_label: Optional[str] = None
+):
+    """
+    Plot a field on the bispherical grid. If `field_values` is a dict of
+    {name: array}, plot each field side by side with a single shared colorbar.
+    Returns the matplotlib Figure.
+    """
+
+    rc('font', **{'family': 'serif', 'serif': ['Computer Modern']})
+    rc('text', usetex=True)
+
+    electrode_height = abs(2*grid['ion2_center_z'])
+
+    def _add_ions(ax):
+        ion1 = plt.Circle((0, grid['ion1_center_z']), grid['ion1_radius']*1e10, color='white')
+        ax.add_artist(ion1)
+        
+        if grid['ion2_charge'] != 0:
+            ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, color='white', fill=False, linestyle='dashed')
+            ax.add_artist(ion2)
+
+    X = grid['x'].ravel()
+    Z = grid['z'].ravel()
+    
+    # calculate vmin and vmax
+    vmin = np.min(field_values)
+    vmax = np.max(field_values)
+
+    fig, ax = plt.subplots(figsize=(5, 4))
+    V = np.asarray(field_values).ravel()
+    norm = colors.Normalize(vmin=vmin, vmax=vmax)
+    levels = np.linspace(vmin, vmax, num_levels)
+    ticks = np.linspace(vmin, vmax, 6)
+
+    triang = mtri.Triangulation(X, Z)
+    cs = ax.tricontourf(triang, V, levels=levels, cmap=cmap, norm=norm, vmin=vmin, vmax=vmax)
+    cbar = fig.colorbar(cs, ax=ax)
+    cbar.set_ticks(ticks)
+    if colorbar_label:
+        cbar.set_label(colorbar_label)
+
+    ax.set_xlabel(r'$x$ (Å)'); ax.set_ylabel(r'$z$ (Å)')
+    if x_range: ax.set_xbound(*x_range)
+    else: ax.set_xbound(0, 10)
+    if y_range: ax.set_ybound(*y_range)
+    else: ax.set_ybound(-electrode_height, 10)
+    ax.set_aspect('equal'); ax.grid(False)
+    ax.add_patch(plt.Rectangle((0, -electrode_height), 10, electrode_height, color='gray'))
+    _add_ions(ax)
+
+    if title:
+        ax.set_title(title)
+    return fig
 
 def calculate_reorganization_energy(solvents, ionsR, ionsP, bulk_volume_fractions, dIn, sigma_points=23, tau_points=23):
     """Calculate reorganization energy for charge transfer"""
