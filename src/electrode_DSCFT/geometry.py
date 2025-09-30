@@ -134,7 +134,6 @@ def construct_bispherical_grid(
     ion1_center_z = f / np.tanh(sigma1) * a_tilde * 1e10
     ion2_center_z = f / np.tanh(sigma2) * a_tilde * 1e10
     
-    # NEW: Move these calculations from physics.py into geometry.py
     r1 = np.sqrt(x**2 + (z - f / np.tanh(sigma1))**2)
     r2 = np.sqrt(x**2 + (z - f / np.tanh(sigma2))**2)
     
