@@ -9,9 +9,11 @@ wheels/
 # Virtual environments
 .venv
 
-# Notebooks for prototyping
+# Notebooks and images for prototyping
 .ipynb_checkpoints
 notebooks/*prototyping*.ipynb
+notebooks/*.ipynb
+notebooks/demo*.png
 
 # Random
 .DS_Store
