@@ -651,12 +651,6 @@ def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 100
     
     return G_solv, grid, fields
 
-import numpy as np
-import matplotlib.pyplot as plt
-import matplotlib.tri as mtri
-from matplotlib import rc, colors
-from typing import Dict, Optional, Tuple
-
 def plot_volume_fractions(
     grid: Dict[str, np.ndarray],
     field_values,
@@ -665,7 +659,8 @@ def plot_volume_fractions(
     num_levels: int = 200,
     x_range: Optional[Tuple[float, float]] = None,
     y_range: Optional[Tuple[float, float]] = None,
-    colorbar_label: Optional[str] = None
+    colorbar_label: Optional[str] = None,
+    show_image_charge: bool = False
 ):
     """
     Plot a field on the bispherical grid. If `field_values` is a dict of
@@ -675,14 +670,19 @@ def plot_volume_fractions(
 
     rc('font', **{'family': 'serif', 'serif': ['Computer Modern']})
     rc('text', usetex=True)
-
-    electrode_height = abs(2*grid['ion2_center_z'])
+    
+    print("new")
+    
+    if grid['ion2_charge'] != 0 and show_image_charge:
+        electrode_height = abs(2*grid['ion2_center_z'])
+    else:
+        electrode_height = 2
 
     def _add_ions(ax):
         ion1 = plt.Circle((0, grid['ion1_center_z']), grid['ion1_radius']*1e10, color='white')
         ax.add_artist(ion1)
-        
-        if grid['ion2_charge'] != 0:
+    
+        if grid['ion2_charge'] != 0 and show_image_charge:
             ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, color='white', fill=False, linestyle='dashed')
             ax.add_artist(ion2)
 
@@ -719,7 +719,7 @@ def plot_volume_fractions(
                 ax.set_ylabel(r'$z$ (Å)')
 
             if x_range: ax.set_xbound(*x_range)
-            else: ax.set_xbound(0, 10)
+            else: ax.set_xbound(0, 6)
             if y_range: ax.set_ybound(*y_range)
             else: ax.set_ybound(-electrode_height, 10)
 
@@ -860,7 +860,7 @@ def calculate_reorganization_energy(solvents, ionsR, ionsP, bulk_volume_fraction
         a2 = aIon[1]
         
         # Scaling
-        grid = geometry.construct_bispherical_grid(a1, a2, dIn, sigma_points, tau_points)
+        grid = geometry.construct_bispherical_grid(ions[0], ions[1], dIn, sigma_points, tau_points)
         a_tilde = grid['parameters']['a_tilde']
         a1 = grid['parameters']['a1']
         a2 = grid['parameters']['a2']
