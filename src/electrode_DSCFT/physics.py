@@ -654,11 +654,11 @@ def plot_volume_fractions(
         electrode_height = 2
 
     def _add_ions(ax):
-        ion1 = plt.Circle((0, grid['ion1_center_z']), grid['ion1_radius']*1e10, color='white')
+        ion1 = plt.Circle((0, grid['ion1_center_z']), grid['ion1_radius']*1e10, facecolor='lightgray', edgecolor='black', linewidth=0.5)
         ax.add_artist(ion1)
     
         if grid['ion2_charge'] != 0 and show_image_charge:
-            ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, color='white', fill=False, linestyle='dashed')
+            ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, facecolor='dimgray', edgecolor='white', linewidth=0.5, linestyle='dashed')
             ax.add_artist(ion2)
 
     X = grid['x'].ravel()
@@ -750,7 +750,8 @@ def plot_field(
     num_levels: int = 200,
     x_range: Optional[Tuple[float, float]] = None,
     y_range: Optional[Tuple[float, float]] = None,
-    colorbar_label: Optional[str] = None
+    colorbar_label: Optional[str] = None,
+    show_image_charge: bool = False
 ):
     """
     Plot a field on the bispherical grid. If `field_values` is a dict of
@@ -760,15 +761,18 @@ def plot_field(
 
     rc('font', **{'family': 'serif', 'serif': ['Computer Modern']})
     rc('text', usetex=True)
-
-    electrode_height = abs(2*grid['ion2_center_z'])
+    
+    if grid['ion2_charge'] != 0 and show_image_charge:
+        electrode_height = abs(2*grid['ion2_center_z'])
+    else:
+        electrode_height = 2
 
     def _add_ions(ax):
-        ion1 = plt.Circle((0, grid['ion1_center_z']), grid['ion1_radius']*1e10, color='white')
+        ion1 = plt.Circle((0, grid['ion1_center_z']), grid['ion1_radius']*1e10, facecolor='lightgray', edgecolor='black', linewidth=0.5)
         ax.add_artist(ion1)
-        
-        if grid['ion2_charge'] != 0:
-            ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, color='white', fill=False, linestyle='dashed')
+    
+        if grid['ion2_charge'] != 0 and show_image_charge:
+            ion2 = plt.Circle((0, grid['ion2_center_z']), grid['ion2_radius']*1e10, facecolor='dimgray', edgecolor='white', linewidth=0.5, linestyle='dashed')
             ax.add_artist(ion2)
 
     X = grid['x'].ravel()
