@@ -475,7 +475,7 @@ def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dp
     
     return fields
 
-def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 100, tau_points = 100, include_image_charge = True):
+def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True):
     """Calculate solvation free energy for ion pair"""
     
     # if volume fractions do not sum to 1, raise exception
@@ -829,11 +829,20 @@ def plot_field(
         ax.set_title(title)
     return fig
 
-def calculate_reorganization_energy(solvents, ionsR, ionsP, bulk_volume_fractions, dIn, sigma_points=23, tau_points=23):
+def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, dIn, sigma_points=40, tau_points=40, include_image_charge=True):
     """Calculate reorganization energy for charge transfer"""
     sigma_points = sigma_points
     tau_points = tau_points
     
+    if include_image_charge:
+        image_charge_R = components.Ion(charge=-ionR.charge, radius=ionR.radius_angstroms, name=f'mirror_{ionR.name}')
+        image_charge_P = components.Ion(charge=-ionP.charge, radius=ionP.radius_angstroms, name=f'mirror_{ionP.name}')
+    else:
+        image_charge_R = components.Ion(charge=0, radius=ionR.radius_angstroms)
+        image_charge_P = components.Ion(charge=0, radius=ionP.radius_angstroms)
+    ionsR = [ionR, image_charge_R]
+    ionsP = [ionP, image_charge_P]
+
     # Get solvent properties
     alpha = np.array([solvent.polarizability_si for solvent in solvents])
     v = np.array([solvent.molecular_volume_si for solvent in solvents])
@@ -851,7 +860,7 @@ def calculate_reorganization_energy(solvents, ionsR, ionsP, bulk_volume_fraction
             ions = ionsR
         else:
             ions = ionsP
-        
+
         # Get ion properties
         q = np.array([ion.charge for ion in ions])
         aIon = np.array([ion.radius_si for ion in ions])
