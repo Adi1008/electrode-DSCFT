@@ -85,12 +85,12 @@ def construct_bispherical_grid(
     
     Parameters
     ----------
-    ion1_radius : float
-        Radius of first ion in Angstroms
-    ion2_radius : float
-        Radius of second ion in Angstroms
+    ion1 : Ion
+        First ion object representing the ion near the electrode
+    ion2 : Ion
+        Second ion object representing the ion's image charge in the electrode
     distance : float
-        Distance between ion centers in Angstroms
+        Distance between center of ion1 and electrode surface in Angstroms
     sigma_points : int
         Number of points in sigma direction
     tau_points : int
@@ -133,6 +133,20 @@ def construct_bispherical_grid(
     # Ion centers in Angstroms
     ion1_center_z = f / np.tanh(sigma1) * a_tilde * 1e10
     ion2_center_z = f / np.tanh(sigma2) * a_tilde * 1e10
+    
+    # NEW: Move these calculations from physics.py into geometry.py
+    r1 = np.sqrt(x**2 + (z - f / np.tanh(sigma1))**2)
+    r2 = np.sqrt(x**2 + (z - f / np.tanh(sigma2))**2)
+    
+    cos1 = x / r1
+    cos2 = x / r2
+    sin1 = (z - f / np.tanh(sigma1)) / r1
+    sin2 = (z - f / np.tanh(sigma2)) / r2
+    
+    H = np.sin(tau) / ((np.cosh(sigma) - np.cos(tau))**3)
+    
+    mu_gap = sigma[0, 1] - sigma[0, 0]
+    eta_gap = tau[1, 0] - tau[0, 0]
 
     return {
         'sigma': sigma,
@@ -141,6 +155,15 @@ def construct_bispherical_grid(
         'z_nd': z,
         'x': x_angstrom,
         'z': z_angstrom,
+        'r1_nd': r1,
+        'r2_nd': r2,
+        'cos1': cos1,
+        'sin1': sin1,
+        'cos2': cos2,
+        'sin2': sin2,
+        'H': H,
+        'mu_gap': mu_gap,
+        'eta_gap': eta_gap,
         'ion1_charge': ion1.charge,
         'ion2_charge': ion2.charge,
         'ion1_center_z': ion1_center_z,
