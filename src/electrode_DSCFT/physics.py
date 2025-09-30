@@ -475,7 +475,7 @@ def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dp
     
     return fields
 
-def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True):
+def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, verbose=True):
     """Calculate solvation free energy for ion pair"""
     
     # if volume fractions do not sum to 1, raise exception
@@ -607,8 +607,7 @@ def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40,
     uGuess = 1e-10
     
     # Main calculation loop
-    for i in tqdm(range(len(DSortInd)), desc="Calculating field points"):
-        
+    for i in tqdm(range(len(DSortInd)), desc="Calculating field points", disable=not verbose):
         fieldEq = calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, Di, DSortInd[i], uGuess, dpGuess, grid_geometry)
         
         chiOr = fieldEq[0]
@@ -829,7 +828,7 @@ def plot_field(
         ax.set_title(title)
     return fig
 
-def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True):
+def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, verbose=True):
     """Calculate reorganization energy for charge transfer"""
     sigma_points = sigma_points
     tau_points = tau_points
@@ -962,7 +961,7 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
         uGuess = 1e-10
         
         # Main calculation loop
-        for i in tqdm(range(len(DSortInd)), desc="Calculating field points"):            
+        for i in tqdm(range(len(DSortInd)), desc="Calculating field points", disable = not verbose):            
             if ind == 0:
                 fieldEq = calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, Di, DSortInd[i], uGuess, dpGuess, grid_geometry, 1e-4)
             else:
