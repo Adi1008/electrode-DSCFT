@@ -26,3 +26,11 @@ ions:
   fe3hydrated:
     charge: 3
     radius: 3.18
+
+  am3:
+    charge: 3
+    radius: 1.115
+  
+  am4:
+    charge: 4
+    radius: 0.99
