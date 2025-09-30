@@ -829,7 +829,7 @@ def plot_field(
         ax.set_title(title)
     return fig
 
-def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, dIn, sigma_points=40, tau_points=40, include_image_charge=True):
+def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True):
     """Calculate reorganization energy for charge transfer"""
     sigma_points = sigma_points
     tau_points = tau_points
@@ -869,7 +869,7 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
         a2 = aIon[1]
         
         # Scaling
-        grid = geometry.construct_bispherical_grid(ions[0], ions[1], dIn, sigma_points, tau_points)
+        grid = geometry.construct_bispherical_grid(ions[0], ions[1], d, sigma_points, tau_points)
         a_tilde = grid['parameters']['a_tilde']
         a1 = grid['parameters']['a1']
         a2 = grid['parameters']['a2']
