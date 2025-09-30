@@ -37,12 +37,12 @@ def calculate_bispherical_parameters(
     Parameters
     ----------
     ion1_radius : float
-        Radius of first ion in Angstroms
+        Radius of first ion in meters
     ion2_radius : float
-        Radius of second ion in Angstroms
+        Radius of second ion in meters
     distance : float
-        Distance between center of ion and electrode surface in Angstroms
-        
+        Distance between center of ion and electrode surface in meters
+
     Returns
     -------
     tuple
@@ -51,12 +51,6 @@ def calculate_bispherical_parameters(
         - sigma2: boundary parameter for ion 2  
         - f: focal length in dimensionless units
     """
-    
-    distance = distance * 2
-    
-    # if distance is not greater than sum of radii, raise exception
-    if distance <= ion1_radius + ion2_radius:
-        raise ValueError(f"The sum of the radii is {ion1_radius + ion2_radius}. The center-to-center distance between the two ions must be greater than the sum of the ion radii, but you entered {distance}, which is less.")
 
     # Non-dimensionalize
     a_tilde = calculate_a_tilde(ion1_radius, ion2_radius)
@@ -64,11 +58,11 @@ def calculate_bispherical_parameters(
     a2 = ion2_radius / a_tilde
     d = distance / a_tilde
     
-    # Calculate sigma boundaries (from equations 4.50 and 4.51)
-    sigma1 = np.arccosh((d**2 + a1**2 - a2**2) / (2 * a1 * d))
-    sigma2 = -np.arccosh((d**2 - a1**2 + a2**2) / (2 * a2 * d))
+    # Calculate sigma bounds
+    sigma1 = np.arccosh((d**2 + a1**2 - a2**2) / (a1 * d))
+    sigma2 = -np.arccosh((d**2 - a1**2 + a2**2) / (a2 * d))
     
-    # Calculate focal length (from equation 4.49)
+    # Calculate focal length
     f = a1 * np.sinh(sigma1)  # Could also use: f = -a2 * np.sinh(sigma2)
     
     return sigma1, sigma2, f
@@ -107,10 +101,15 @@ def construct_bispherical_grid(
     """
     ion1_radius = ion1.radius_si
     ion2_radius = ion2.radius_si
+    distance = distance * 1e-10
+    
+    if distance <= ion1_radius:
+        raise ValueError(
+            f"You entered {distance*1e10:.2f} Å as the distance from the center of the {ion1.name} ion to the electrode surface. However, the radius of the {ion1.name} ion is {ion1_radius*1e10:.2f} Å. The distance to the electrode surface must be greater than the radius of the ion so that the ion does not ''overlap'' with the electrode."
+        )
     
     # Calculate parameters
     a_tilde = calculate_a_tilde(ion1_radius, ion2_radius)
-    distance = distance * 1e-10
     sigma1, sigma2, f = calculate_bispherical_parameters(ion1_radius, ion2_radius, distance)
     
     # Non-dimensionalized radii
