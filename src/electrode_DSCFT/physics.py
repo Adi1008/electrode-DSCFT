@@ -728,7 +728,7 @@ def plot_volume_fractions(
 
         ax.set_xlabel(r'$x$ (Å)'); ax.set_ylabel(r'$z$ (Å)')
         if x_range: ax.set_xbound(*x_range)
-        else: ax.set_xbound(0, 10)
+        else: ax.set_xbound(0, 6)
         if y_range: ax.set_ybound(*y_range)
         else: ax.set_ybound(-electrode_height, 10)
         ax.set_aspect('equal'); ax.grid(False)
