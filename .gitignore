@@ -12,7 +12,6 @@ wheels/
 # Notebooks and images for prototyping
 .ipynb_checkpoints
 notebooks/*prototyping*.ipynb
-notebooks/*.ipynb
 notebooks/demo*.png
 
 # Random
