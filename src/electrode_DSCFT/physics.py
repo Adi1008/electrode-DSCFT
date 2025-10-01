@@ -479,8 +479,8 @@ def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40,
     """Calculate solvation free energy for ion pair"""
     
     # if volume fractions do not sum to 1, raise exception
-    if np.sum(bulk_volume_fractions) > 1.0 + 1e-8:
-        raise ValueError("Volume fractions must sum to exactly 1.")
+    if not np.isclose(np.sum(bulk_volume_fractions), 1.0, atol=1e-8):
+        raise ValueError(f"Right now, your volume fractions sum to {np.sum(bulk_volume_fractions)}. Volume fractions must sum to 1.")
     
     sigma_points = sigma_points
     tau_points = tau_points
@@ -511,9 +511,6 @@ def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40,
     a2 = grid['parameters']['a2']
     d = grid['parameters']['distance_nd']
     
-    # Volume fractions
-    if len(bulk_volume_fractions) == len(solvents) - 1:
-        bulk_volume_fractions = list(bulk_volume_fractions) + [1 - sum(bulk_volume_fractions)]
     bulk_volume_fractions = np.array(bulk_volume_fractions)
     v_tilde = np.sum(bulk_volume_fractions * v)
     
@@ -810,6 +807,11 @@ def plot_field(
 
 def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, verbose=True):
     """Calculate reorganization energy for charge transfer"""
+    
+    # if volume fractions do not sum to 1, raise exception
+    if not np.isclose(np.sum(bulk_volume_fractions), 1.0, atol=1e-8):
+        raise ValueError(f"Right now, your volume fractions sum to {np.sum(bulk_volume_fractions)}. Volume fractions must sum to 1.")
+    
     sigma_points = sigma_points
     tau_points = tau_points
     
