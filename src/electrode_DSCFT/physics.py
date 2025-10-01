@@ -475,9 +475,9 @@ def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dp
     
     return fields
 
-def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, verbose=True):
-    """Calculate solvation free energy for ion pair"""
-    
+def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, verbose=True):
+    """Calculate equilibrium fields for ion pair"""
+
     # if volume fractions do not sum to 1, raise exception
     if not np.isclose(np.sum(bulk_volume_fractions), 1.0, atol=1e-8):
         raise ValueError(f"Right now, your volume fractions sum to {np.sum(bulk_volume_fractions)}. Volume fractions must sum to 1.")
@@ -554,8 +554,152 @@ def calculate_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40,
         'r1': grid['r1_nd'], 'q1': q[0]
     }
     
+    # Initialize arrays
+    volume_fractions_grids = {
+        solvent.name: np.zeros_like(sigma) for solvent in solvents
+    }
+    Gmat = np.zeros_like(sigma)
+    dpEq = np.zeros_like(sigma)
+    epsEq = np.zeros_like(sigma)
+    chiOrEq = np.zeros_like(sigma)
+    chiElEq = np.zeros_like(sigma)
+    
+    # Sort by displacement magnitude
+    Dmag_flat = Dmag.flatten()
+    DSortInd = np.argsort(Dmag_flat)
+    
+    dpGuess = 1e-5
+    uGuess = 1e-10
+    
+    # Main calculation loop
+    for i in tqdm(range(len(DSortInd)), desc="Calculating field points", disable=not verbose):
+        fieldEq = calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, Di, DSortInd[i], uGuess, dpGuess, grid)
+        
+        chiOr = fieldEq[0]
+        chiOrEq.flat[DSortInd[i]] = chiOr
+        epsEq.flat[DSortInd[i]] = fieldEq[1]
+        uGuess = fieldEq[2]
+        dpGuess = fieldEq[3]
+        dpEq.flat[DSortInd[i]] = fieldEq[3]
+        chiEl = fieldEq[4]
+        chiElEq.flat[DSortInd[i]] = chiEl
+        Gmat.flat[DSortInd[i]] = fieldEq[5]
+        # volume_fractions_grids.flat[DSortInd[i]] = fieldEq[6]
+        vfTot = fieldEq[6:6+len(bulk_volume_fractions)]
+        # Populate the dictionary for the current grid point
+        for i_solvent, solvent in enumerate(solvents):
+            # Get the volume fraction for this solvent
+            current_vf = vfTot[i_solvent]
+            # Assign it to the correct grid point in the correct 2D array
+            volume_fractions_grids[solvent.name].flat[DSortInd[i]] = current_vf
+    
+    # Vacuum correction
+    vacCorr = q[0]**2 / (2 * a1) + q[1]**2 / (2 * a2) - q[1]**2 / (4 * d) * ((a1 * d) / (d**2 - a1**2) - np.arctanh(a1 / d)) \
+              - q[0]**2 / (4 * d) * ((a2 * d) / (d**2 - a2**2) - np.arctanh(a2 / d))
+    # vacCorr = q[0]**2 / (2 * a1) + q[1]**2 / (2 * a2)
+    vacCorrDim = vacCorr * csts['Gvaccoeff']
+    
+    # Calculate solvation free energy
+    G_solv = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / KCALBETA
+
+    X = x * a_tilde * 1e10
+    Z = z * a_tilde * 1e10
+    V = volume_fractions_grids
+    
+    fields = {'volume_fractions': volume_fractions_grids, 'Gmat': Gmat, 'dpEq': dpEq, 'epsEq': epsEq, 'chiOrEq': chiOrEq, 'chiElEq': chiElEq}
+    
+    return G_solv, grid, fields
+
+def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, verbose=True):
+    """Calculate nonequilibrium fields for ion pair"""
+
+    # if volume fractions do not sum to 1, raise exception
+    if not np.isclose(np.sum(bulk_volume_fractions), 1.0, atol=1e-8):
+        raise ValueError(f"Right now, your volume fractions sum to {np.sum(bulk_volume_fractions)}. Volume fractions must sum to 1.")
+    
+    sigma_points = sigma_points
+    tau_points = tau_points
+
+    if include_image_charge:
+        image_charge = components.Ion(charge=-initial_ion.charge, radius=initial_ion.radius_angstroms, name=f'mirror_{initial_ion.name}')
+    else:
+        image_charge = components.Ion(charge=0, radius=initial_ion.radius_angstroms)
+
+    initial_ions = [initial_ion, image_charge]
+
+    # Get solvent properties
+    alpha = np.array([solvent.polarizability_si for solvent in solvents])
+    v = np.array([solvent.molecular_volume_si for solvent in solvents])
+    muBar = np.array([solvent.dipole_moment_si for solvent in solvents])
+
+    # Get ion properties
+    q_initial = np.array([ion.charge for ion in initial_ions])
+    aIon = np.array([ion.radius_si for ion in initial_ions])
+        
+    a1 = aIon[0]
+    a2 = aIon[1]
+    
+    # Scaling
+    grid = geometry.construct_bispherical_grid(initial_ion, image_charge, d, sigma_points, tau_points)
+    a_tilde = grid['parameters']['a_tilde']
+    a1 = grid['parameters']['a1']
+    a2 = grid['parameters']['a2']
+    d = grid['parameters']['distance_nd']
+    
+    bulk_volume_fractions = np.array(bulk_volume_fractions)
+    v_tilde = np.sum(bulk_volume_fractions * v)
+    
+    # Grid parameters
+    sigma1 = grid['parameters']['sigma1']
+    sigma2 = grid['parameters']['sigma2']
+    f = grid['parameters']['f']
+    
+    # Constants structure
+    csts = {
+        'alphaRat': alpha / (v * EPSILON_0),
+        'muRat': (BETA * E * muBar) / (4 * np.pi * EPSILON_0 * a_tilde**2),
+        'muRatPref': ((4 * np.pi * a_tilde**2) * muBar) / (E * v),
+        'aRat': ((f * a_tilde)**3) / v_tilde,
+        'aRatVs': ((f * a_tilde)**3) / v,
+        'Gcoeff': (BETA * E**2 * f**3) / (8 * np.pi * EPSILON_0 * a_tilde),
+        'Gvaccoeff': (BETA * E**2) / (4 * np.pi * EPSILON_0 * a_tilde),
+        'scaleV': v / v_tilde,
+        'alphaVol': alpha * (BETA * E**2) / (32 * (np.pi**2) * (EPSILON_0**2) * (a_tilde**4)),
+        'q': q_initial,
+        'scaleA3': (f * a_tilde)**3 / v
+    }
+    
+    # Build grid
+    sigma = grid['sigma']
+    tau = grid['tau']
+    x = grid['x_nd']
+    z = grid['z_nd']
+    
+    # Calculate displacement fields
+    Dx = q_initial[0] / grid['r1_nd']**2 * grid['cos1'] + q_initial[1] / grid['r2_nd']**2 * grid['cos2']
+    Dz = q_initial[0] / grid['r1_nd']**2 * grid['sin1'] + q_initial[1] / grid['r2_nd']**2 * grid['sin2']
+    Dmag = np.sqrt(Dx**2 + Dz**2)
+    Dmag1 = np.abs(q_initial[0] / grid['r1_nd']**2)
+    Dmag2 = np.abs(q_initial[1] / grid['r2_nd']**2)
+
+    # Store fields
+    Di = {
+        'x': x, 'z': z, 'Dx': Dx, 'Dz': Dz,
+        'Dmag': Dmag, 'Dmag1': Dmag1, 'Dmag2': Dmag2,
+        'r1': grid['r1_nd'], 'q1': q_initial[0]
+    }
+    
     # Final charges
-    qf = [q[0] + 1, q[1] - 1]
+    # Get final ion properties  
+    if include_image_charge:
+        image_charge_final = components.Ion(
+            charge=-final_ion.charge, 
+            radius=final_ion.radius_angstroms
+        )
+    else:
+        image_charge_final = components.Ion(charge=0, radius=final_ion.radius_angstroms)
+
+    qf = np.array([final_ion.charge, image_charge_final.charge])
     csts['qf'] = qf
     
     # Calculate final displacement fields
@@ -794,7 +938,7 @@ def plot_field(
 
     ax.set_xlabel(r'$x$ (Å)'); ax.set_ylabel(r'$z$ (Å)')
     if x_range: ax.set_xbound(*x_range)
-    else: ax.set_xbound(0, 10)
+    else: ax.set_xbound(0, 6)
     if y_range: ax.set_ybound(*y_range)
     else: ax.set_ybound(-electrode_height, 10)
     ax.set_aspect('equal'); ax.grid(False)
@@ -948,7 +1092,8 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
             vacCorrNDim = vacCorrN * csts['Gvaccoeff']
             
             G_N = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrNDim) / KCALBETA
-            print(f'G_N = {G_N}')
+            if verbose:
+                print(f'G_N = {G_N}')
         else:
             vacCorrP = qf[0]**2 / (2 * a1) + qf[1]**2 / (2 * a2) - qf[1]**2 / (4 * d) * ((a1 * d) / (d**2 - a1**2) - np.arctanh(a1 / d)) \
                        - qf[0]**2 / (4 * d) * ((a2 * d) / (d**2 - a2**2) - np.arctanh(a2 / d))
@@ -957,9 +1102,11 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
 
             G_P_iso = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap']) / KCALBETA
             G_P = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrPDim) / KCALBETA
-            print(f'G_P = {G_P}')
+            if verbose:
+                print(f'G_P = {G_P}, G_P_iso = {G_P_iso}')
     
     lambda_reorg = G_N - G_P
-    print(f'lambda = {lambda_reorg}')
+    if verbose:
+        print(f'lambda = {lambda_reorg}')
     
     return lambda_reorg
