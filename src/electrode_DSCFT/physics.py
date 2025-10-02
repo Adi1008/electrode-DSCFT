@@ -481,9 +481,6 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     # if volume fractions do not sum to 1, raise exception
     if not np.isclose(np.sum(bulk_volume_fractions), 1.0, atol=1e-8):
         raise ValueError(f"Right now, your volume fractions sum to {np.sum(bulk_volume_fractions)}. Volume fractions must sum to 1.")
-    
-    sigma_points = sigma_points
-    tau_points = tau_points
 
     if include_image_charge:
         image_charge = components.Ion(charge=-ion.charge, radius=ion.radius_angstroms, name=f'mirror_{ion.name}')
@@ -616,9 +613,6 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     # if volume fractions do not sum to 1, raise exception
     if not np.isclose(np.sum(bulk_volume_fractions), 1.0, atol=1e-8):
         raise ValueError(f"Right now, your volume fractions sum to {np.sum(bulk_volume_fractions)}. Volume fractions must sum to 1.")
-    
-    sigma_points = sigma_points
-    tau_points = tau_points
 
     if include_image_charge:
         image_charge = components.Ion(charge=-initial_ion.charge, radius=initial_ion.radius_angstroms, name=f'mirror_{initial_ion.name}')
@@ -955,9 +949,6 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
     # if volume fractions do not sum to 1, raise exception
     if not np.isclose(np.sum(bulk_volume_fractions), 1.0, atol=1e-8):
         raise ValueError(f"Right now, your volume fractions sum to {np.sum(bulk_volume_fractions)}. Volume fractions must sum to 1.")
-    
-    sigma_points = sigma_points
-    tau_points = tau_points
     
     if include_image_charge:
         image_charge_R = components.Ion(charge=-ionR.charge, radius=ionR.radius_angstroms, name=f'mirror_{ionR.name}')
