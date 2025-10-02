@@ -494,6 +494,22 @@ def _calculate_displacement_fields(q_pair, grid):
     Dmag2 = np.abs(q_pair[1]/grid['r2_nd']**2)
     return Dx, Dz, Dmag, Dmag1, Dmag2
 
+def _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde):
+    csts = {
+        'alphaRat': alpha / (v * EPSILON_0),
+        'muRat': (BETA * E * muBar) / (4 * np.pi * EPSILON_0 * a_tilde**2),
+        'muRatPref': ((4 * np.pi * a_tilde**2) * muBar) / (E * v),
+        'aRat': ((f * a_tilde)**3) / v_tilde,
+        'aRatVs': ((f * a_tilde)**3) / v,
+        'Gcoeff': (BETA * E**2 * f**3) / (8 * np.pi * EPSILON_0 * a_tilde),
+        'Gvaccoeff': (BETA * E**2) / (4 * np.pi * EPSILON_0 * a_tilde),
+        'scaleV': v / v_tilde,
+        'alphaVol': alpha * (BETA * E**2) / (32 * (np.pi**2) * (EPSILON_0**2) * (a_tilde**4)),
+        'q': q,
+        'scaleA3': (f * a_tilde)**3 / v
+    }
+    return csts
+
 def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, verbose=True):
     """Calculate equilibrium fields for ion pair"""
 
@@ -524,19 +540,7 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     v_tilde = np.sum(bulk_volume_fractions * v)
     
     # Constants structure
-    csts = {
-        'alphaRat': alpha / (v * EPSILON_0),
-        'muRat': (BETA * E * muBar) / (4 * np.pi * EPSILON_0 * a_tilde**2),
-        'muRatPref': ((4 * np.pi * a_tilde**2) * muBar) / (E * v),
-        'aRat': ((f * a_tilde)**3) / v_tilde,
-        'aRatVs': ((f * a_tilde)**3) / v,
-        'Gcoeff': (BETA * E**2 * f**3) / (8 * np.pi * EPSILON_0 * a_tilde),
-        'Gvaccoeff': (BETA * E**2) / (4 * np.pi * EPSILON_0 * a_tilde),
-        'scaleV': v / v_tilde,
-        'alphaVol': alpha * (BETA * E**2) / (32 * (np.pi**2) * (EPSILON_0**2) * (a_tilde**4)),
-        'q': q,
-        'scaleA3': (f * a_tilde)**3 / v
-    }
+    csts = _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde)
     
     # Build grid
     sigma = grid['sigma']
@@ -970,19 +974,7 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
         f = grid['parameters']['f']
         
         # Constants structure
-        csts = {
-            'alphaRat': alpha / (v * EPSILON_0),
-            'muRat': (BETA * E * muBar) / (4 * np.pi * EPSILON_0 * a_tilde**2),
-            'muRatPref': ((4 * np.pi * a_tilde**2) * muBar) / (E * v),
-            'aRat': ((f * a_tilde)**3) / v_tilde,
-            'aRatVs': ((f * a_tilde)**3) / v,
-            'Gcoeff': (BETA * E**2 * f**3) / (8 * np.pi * EPSILON_0 * a_tilde),
-            'Gvaccoeff': (BETA * E**2) / (4 * np.pi * EPSILON_0 * a_tilde),
-            'scaleV': v / v_tilde,
-            'alphaVol': alpha * (BETA * E**2) / (32 * (np.pi**2) * (EPSILON_0**2) * (a_tilde**4)),
-            'q': q,
-            'scaleA3': (f * a_tilde)**3 / v
-        }
+        csts = _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde)
         
         # Build grid
         sigma = grid['sigma']
