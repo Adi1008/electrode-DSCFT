@@ -475,6 +475,11 @@ def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dp
     
     return fields
 
+def _make_image_charge(ion, include_image_charge: bool) -> components.Ion:
+    return components.Ion(charge=(-ion.charge if include_image_charge else 0),
+                          radius=ion.radius_angstroms,
+                          name=(f"mirror_{ion.name}" if include_image_charge else None))
+
 def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, verbose=True):
     """Calculate equilibrium fields for ion pair"""
 
@@ -482,10 +487,7 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     if not np.isclose(np.sum(bulk_volume_fractions), 1.0, atol=1e-8):
         raise ValueError(f"Right now, your volume fractions sum to {np.sum(bulk_volume_fractions)}. Volume fractions must sum to 1.")
 
-    if include_image_charge:
-        image_charge = components.Ion(charge=-ion.charge, radius=ion.radius_angstroms, name=f'mirror_{ion.name}')
-    else:
-        image_charge = components.Ion(charge=0, radius=ion.radius_angstroms)
+    image_charge = _make_image_charge(ion, include_image_charge)
 
     ions = [ion, image_charge]
 
@@ -614,10 +616,7 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     if not np.isclose(np.sum(bulk_volume_fractions), 1.0, atol=1e-8):
         raise ValueError(f"Right now, your volume fractions sum to {np.sum(bulk_volume_fractions)}. Volume fractions must sum to 1.")
 
-    if include_image_charge:
-        image_charge = components.Ion(charge=-initial_ion.charge, radius=initial_ion.radius_angstroms, name=f'mirror_{initial_ion.name}')
-    else:
-        image_charge = components.Ion(charge=0, radius=initial_ion.radius_angstroms)
+    image_charge = _make_image_charge(initial_ion, include_image_charge)
 
     initial_ions = [initial_ion, image_charge]
 
