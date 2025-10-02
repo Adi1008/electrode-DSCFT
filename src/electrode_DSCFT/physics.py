@@ -479,6 +479,20 @@ def _make_image_charge(ion, include_image_charge: bool) -> components.Ion:
     return components.Ion(charge=(-ion.charge if include_image_charge else 0),
                           radius=ion.radius_angstroms,
                           name=(f"mirror_{ion.name}" if include_image_charge else None))
+    
+def _make_solvent_arrays(solvents):
+    alpha = np.array([s.polarizability_si for s in solvents])
+    v     = np.array([s.molecular_volume_si for s in solvents])
+    muBar = np.array([s.dipole_moment_si   for s in solvents])
+    return alpha, v, muBar
+
+def _calculate_displacement_fields(q_pair, grid):
+    Dx = q_pair[0]/grid['r1_nd']**2 * grid['cos1'] + q_pair[1]/grid['r2_nd']**2 * grid['cos2']
+    Dz = q_pair[0]/grid['r1_nd']**2 * grid['sin1'] + q_pair[1]/grid['r2_nd']**2 * grid['sin2']
+    Dmag  = np.sqrt(Dx**2 + Dz**2)
+    Dmag1 = np.abs(q_pair[0]/grid['r1_nd']**2)
+    Dmag2 = np.abs(q_pair[1]/grid['r2_nd']**2)
+    return Dx, Dz, Dmag, Dmag1, Dmag2
 
 def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, verbose=True):
     """Calculate equilibrium fields for ion pair"""
@@ -492,16 +506,10 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     ions = [ion, image_charge]
 
     # Get solvent properties
-    alpha = np.array([solvent.polarizability_si for solvent in solvents])
-    v = np.array([solvent.molecular_volume_si for solvent in solvents])
-    muBar = np.array([solvent.dipole_moment_si for solvent in solvents])
+    alpha, v, muBar = _make_solvent_arrays(solvents)
 
     # Get ion properties
     q = np.array([ion.charge for ion in ions])
-    aIon = np.array([ion.radius_si for ion in ions])
-        
-    a1 = aIon[0]
-    a2 = aIon[1]
     
     # Scaling
     grid = geometry.construct_bispherical_grid(ion, image_charge, d, sigma_points, tau_points)
@@ -509,14 +517,11 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     a1 = grid['parameters']['a1']
     a2 = grid['parameters']['a2']
     d = grid['parameters']['distance_nd']
+    f = grid['parameters']['f']
+    
     
     bulk_volume_fractions = np.array(bulk_volume_fractions)
     v_tilde = np.sum(bulk_volume_fractions * v)
-    
-    # Grid parameters
-    sigma1 = grid['parameters']['sigma1']
-    sigma2 = grid['parameters']['sigma2']
-    f = grid['parameters']['f']
     
     # Constants structure
     csts = {
@@ -535,16 +540,11 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     
     # Build grid
     sigma = grid['sigma']
-    tau = grid['tau']
     x = grid['x_nd']
     z = grid['z_nd']
     
     # Calculate displacement fields
-    Dx = q[0] / grid['r1_nd']**2 * grid['cos1'] + q[1] / grid['r2_nd']**2 * grid['cos2']
-    Dz = q[0] / grid['r1_nd']**2 * grid['sin1'] + q[1] / grid['r2_nd']**2 * grid['sin2']
-    Dmag = np.sqrt(Dx**2 + Dz**2)
-    Dmag1 = np.abs(q[0] / grid['r1_nd']**2)
-    Dmag2 = np.abs(q[1] / grid['r2_nd']**2)
+    Dx, Dz, Dmag, Dmag1, Dmag2 = _calculate_displacement_fields(q, grid)
 
     # Store fields
     Di = {
@@ -587,23 +587,14 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
         vfTot = fieldEq[6:6+len(bulk_volume_fractions)]
         # Populate the dictionary for the current grid point
         for i_solvent, solvent in enumerate(solvents):
-            # Get the volume fraction for this solvent
-            current_vf = vfTot[i_solvent]
-            # Assign it to the correct grid point in the correct 2D array
-            volume_fractions_grids[solvent.name].flat[DSortInd[i]] = current_vf
+            volume_fractions_grids[solvent.name].flat[DSortInd[i]] = vfTot[i_solvent]
     
     # Vacuum correction
-    vacCorr = q[0]**2 / (2 * a1) + q[1]**2 / (2 * a2) - q[1]**2 / (4 * d) * ((a1 * d) / (d**2 - a1**2) - np.arctanh(a1 / d)) \
-              - q[0]**2 / (4 * d) * ((a2 * d) / (d**2 - a2**2) - np.arctanh(a2 / d))
-    # vacCorr = q[0]**2 / (2 * a1) + q[1]**2 / (2 * a2)
+    vacCorr = q[0]**2 / (2 * a1) - q[0]**2 / (4 * d) * ((a2 * d) / (d**2 - a2**2) - np.arctanh(a2 / d))
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
     # Calculate solvation free energy
     G_solv = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / KCALBETA
-
-    X = x * a_tilde * 1e10
-    Z = z * a_tilde * 1e10
-    V = volume_fractions_grids
     
     fields = {'volume_fractions': volume_fractions_grids, 'Gmat': Gmat, 'dpEq': dpEq, 'epsEq': epsEq, 'chiOrEq': chiOrEq, 'chiElEq': chiElEq}
     
@@ -621,9 +612,7 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     initial_ions = [initial_ion, image_charge]
 
     # Get solvent properties
-    alpha = np.array([solvent.polarizability_si for solvent in solvents])
-    v = np.array([solvent.molecular_volume_si for solvent in solvents])
-    muBar = np.array([solvent.dipole_moment_si for solvent in solvents])
+    alpha, v, muBar = _make_solvent_arrays(solvents)
 
     # Get ion properties
     q_initial = np.array([ion.charge for ion in initial_ions])
@@ -753,10 +742,6 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     
     # Calculate solvation free energy
     G_solv = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / KCALBETA
-
-    X = x * a_tilde * 1e10
-    Z = z * a_tilde * 1e10
-    V = volume_fractions_grids
     
     fields = {'volume_fractions': volume_fractions_grids, 'Gmat': Gmat, 'dpEq': dpEq, 'epsEq': epsEq, 'chiOrEq': chiOrEq, 'chiElEq': chiElEq}
     
@@ -804,7 +789,7 @@ def plot_volume_fractions(
         n = len(names)
 
         norm = colors.Normalize(vmin=0, vmax=1)
-        levels = np.linspace(0, 1, num_levels)
+        levels = np.linspace(0, 1, num_levels, endpoint=True)
         ticks = np.linspace(0, 1, 6)
 
         fig, axs = plt.subplots(
@@ -853,7 +838,7 @@ def plot_volume_fractions(
         fig, ax = plt.subplots(figsize=(5, 4))
         V = np.asarray(field_values).ravel()
         norm = colors.Normalize(vmin=0, vmax=1)
-        levels = np.linspace(0, 1, num_levels)
+        levels = np.linspace(0, 1, num_levels, endpoint=True)
         ticks = np.linspace(0, 1, 6)
 
         triang = mtri.Triangulation(X, Z)
@@ -959,13 +944,8 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
     ionsP = [ionP, image_charge_P]
 
     # Get solvent properties
-    alpha = np.array([solvent.polarizability_si for solvent in solvents])
-    v = np.array([solvent.molecular_volume_si for solvent in solvents])
-    muBar = np.array([solvent.dipole_moment_si for solvent in solvents])
+    alpha, v, muBar = _make_solvent_arrays(solvents)
     
-    # Complete volume fractions
-    if len(bulk_volume_fractions) == len(solvents) - 1:
-        bulk_volume_fractions = list(bulk_volume_fractions) + [1 - sum(bulk_volume_fractions)]
     bulk_volume_fractions = np.array(bulk_volume_fractions)
     v_tilde = np.sum(bulk_volume_fractions * v)
     
@@ -978,10 +958,6 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
 
         # Get ion properties
         q = np.array([ion.charge for ion in ions])
-        aIon = np.array([ion.radius_si for ion in ions])
-        
-        a1 = aIon[0]
-        a2 = aIon[1]
         
         # Scaling
         grid = geometry.construct_bispherical_grid(ions[0], ions[1], d, sigma_points, tau_points)
@@ -991,8 +967,6 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
         d = grid['parameters']['distance_nd']
         
         # Grid parameters
-        sigma1 = grid['parameters']['sigma1']
-        sigma2 = grid['parameters']['sigma2']
         f = grid['parameters']['f']
         
         # Constants structure
@@ -1012,16 +986,11 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
         
         # Build grid
         sigma = grid['sigma']
-        tau = grid['tau']
         x = grid['x_nd']
         z = grid['z_nd']
         
         # Calculate displacement fields
-        Dx = q[0] / grid['r1_nd']**2 * grid['cos1'] + q[1] / grid['r2_nd']**2 * grid['cos2']
-        Dz = q[0] / grid['r1_nd']**2 * grid['sin1'] + q[1] / grid['r2_nd']**2 * grid['sin2']
-        Dmag = np.sqrt(Dx**2 + Dz**2)
-        Dmag1 = np.abs(q[0] / grid['r1_nd']**2)
-        Dmag2 = np.abs(q[1] / grid['r2_nd']**2)
+        Dx, Dz, Dmag, Dmag1, Dmag2 = _calculate_displacement_fields(q, grid)
         
         if ind == 0:
             Di = {
