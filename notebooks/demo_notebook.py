@@ -6,10 +6,10 @@ app = marimo.App(width="medium")
 
 @app.cell
 def _():
-    from electrode_DSCFT import physics, components
+    from electrode_DSCFT import physics, components, plotting
     import matplotlib.pyplot as plt
     import numpy as np
-    return components, physics, plt
+    return components, physics, plotting, plt
 
 
 @app.cell
@@ -57,8 +57,8 @@ def _(
 
 
 @app.cell
-def _(fields, grid, physics, plt):
-    fig = physics.plot_volume_fractions(
+def _(fields, grid, plotting, plt):
+    fig = plotting.plot_volume_fractions(
         grid=grid,
         field_values=fields["volume_fractions"],
         cmap="viridis",
