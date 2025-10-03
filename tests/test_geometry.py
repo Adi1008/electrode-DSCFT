@@ -18,7 +18,6 @@ Notes:
 
 import numpy as np
 import pytest
-import matplotlib
 
 # Package under test — adjust if your layout differs.
 from electrode_DSCFT import geometry, components

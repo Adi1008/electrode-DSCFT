@@ -7,7 +7,6 @@ from matplotlib import colors, rc
 from matplotlib.cm import ScalarMappable
 import numpy as np
 from scipy.integrate import trapezoid
-from scipy.optimize import fmin
 from tqdm import tqdm
 
 from electrode_DSCFT import constants, geometry, components

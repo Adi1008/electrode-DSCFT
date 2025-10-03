@@ -2,8 +2,7 @@
 
 import numpy as np
 import pytest
-import matplotlib
-from electrode_DSCFT import geometry, physics, components
+from electrode_DSCFT import physics, components
 
 @pytest.mark.parametrize("x, expected",
                          [(np.array([1000, 1000, 1000]), 1000+np.log(3)),
