@@ -38,7 +38,7 @@ def _(components):
     solvent6 = components.Solvent("2propanol")
     solvents = [solvent1, solvent2, solvent3, solvent4, solvent5, solvent6]
     volume_fractions = [0.1, 0.18, 0.18, 0.18, 0.18, 0.18]
-    distance_to_electrode = 3  # in Angstroms
+    distance_to_electrode = 2.5  # in Angstroms
     return distance_to_electrode, ion_P, ion_R, solvents, volume_fractions
 
 
@@ -52,7 +52,7 @@ def _(
     solvents,
     volume_fractions,
 ):
-    G_solv, grid, fields = physics.calculate_fields(solvents, ion_R, volume_fractions, distance_to_electrode, sigma_points=SIGMA_POINTS, tau_points=TAU_POINTS, include_image_charge=True)
+    G_solv, grid, fields = physics.calculate_equilibrium_fields(solvents, ion_R, volume_fractions, distance_to_electrode, sigma_points=SIGMA_POINTS, tau_points=TAU_POINTS, include_image_charge=True)
     return fields, grid
 
 
@@ -79,7 +79,7 @@ def _(
     solvents,
     volume_fractions,
 ):
-    reorganization_energy = physics.calculate_reorganization_energy(solvents, ion_R, ion_P, volume_fractions, distance_to_electrode, sigma_points=SIGMA_POINTS, tau_points=TAU_POINTS, include_image_charge=True)
+    reorganization_energy, G_N, G_P = physics.calculate_reorganization_energy(solvents, ion_R, ion_P, volume_fractions, distance_to_electrode, sigma_points=SIGMA_POINTS, tau_points=TAU_POINTS, include_image_charge=True)
     return
 
 
@@ -94,7 +94,7 @@ def _(
     solvents,
     volume_fractions,
 ):
-    reorganization_energy_wo_image_charge = physics.calculate_reorganization_energy(solvents, ion_R, ion_P, volume_fractions, distance_to_electrode, sigma_points=SIGMA_POINTS, tau_points=TAU_POINTS, include_image_charge=False)
+    reorganization_energy_wo_image_charge, G_N_woic, G_P_woic = physics.calculate_reorganization_energy(solvents, ion_R, ion_P, volume_fractions, distance_to_electrode, sigma_points=SIGMA_POINTS, tau_points=TAU_POINTS, include_image_charge=False)
     return
 
 
