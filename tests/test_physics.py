@@ -47,5 +47,5 @@ def test_calculate_reorganization_energy(initial_ion_name, final_ion_name, solve
     ionR = components.Ion(initial_ion_name)
     ionP = components.Ion(final_ion_name)
     solvents = [components.Solvent(s) for s in solvent_names]
-    lambda_reorg = physics.calculate_reorganization_energy(solvents, ionR, ionP, volume_fractions, distance_to_electrode, sigma_points=sigma_points, tau_points=tau_points, include_image_charge=include_image_charge, verbose=False)
+    lambda_reorg, _, _ = physics.calculate_reorganization_energy(solvents, ionR, ionP, volume_fractions, distance_to_electrode, sigma_points=sigma_points, tau_points=tau_points, include_image_charge=include_image_charge, verbose=False)
     assert np.isclose(lambda_reorg, expected)
