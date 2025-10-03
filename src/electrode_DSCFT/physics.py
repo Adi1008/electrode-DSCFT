@@ -1,12 +1,8 @@
 # src/electrode_DSCFT/physics.py
 
-from typing import Dict, Optional, Tuple
-import matplotlib.pyplot as plt
-import matplotlib.tri as mtri
-from matplotlib import colors, rc
-from matplotlib.cm import ScalarMappable
 import numpy as np
 from scipy.integrate import trapezoid
+from scipy.optimize import brentq
 from tqdm import tqdm
 
 from electrode_DSCFT import constants, geometry, components
@@ -21,7 +17,6 @@ def log_sinhc(x, EPS: float = 1e-12):
     """
     Numerically-stable log(sinh(x)/x). Vectorized.
     """
-    import numpy as np
     x = np.asarray(x, dtype=float)
     ax = np.abs(x)
     out = np.empty_like(x, dtype=float)
@@ -46,7 +41,6 @@ def logsumexp(a):
     """
     Stable log(sum(exp(a))). Vectorized.
     """
-    import numpy as np
     a = np.asarray(a, dtype=float)
     m = np.max(a)
     return m + np.log(np.sum(np.exp(a - m)))
@@ -56,7 +50,6 @@ def exp_from_logs(log_terms):
     Return normalized weights: exp(log_terms - logsumexp(log_terms)).
     This guarantees the outputs sum to 1 exactly (within fp error).
     """
-    import numpy as np
     lse = logsumexp(log_terms)
     v = np.exp(log_terms - lse)
     return v, lse
@@ -70,7 +63,6 @@ def _log_num_terms_equil(csts, bulk_volume_fractions, delPhi, u, EPS: float = 1e
            - u * scaleV_i
            + alphaVol_i * (delPhi^2)
     """
-    import numpy as np
     phi = np.asarray(bulk_volume_fractions, dtype=float)
 
     # log(phi); if phi=0, make it -inf so the solvent drops out cleanly
@@ -85,7 +77,7 @@ def _log_num_terms_equil(csts, bulk_volume_fractions, delPhi, u, EPS: float = 1e
 
     return log_phi + log_sinhc(dpFrac, EPS=EPS) - vfrac + alphaFrac
 
-def vol_f_fun(u, csts, bulk_volume_fractions, delPhi):
+def volume_fraction_constraint(u, csts, bulk_volume_fractions, delPhi):
     """
     Root function in u for the constraint sum_i v_i(u) = 1.
     We solve: logsumexp(L(u)) = 0, where L(u) are the per-solvent log numerators.
@@ -93,11 +85,10 @@ def vol_f_fun(u, csts, bulk_volume_fractions, delPhi):
     L = _log_num_terms_equil(csts, bulk_volume_fractions, delPhi, u)
     return logsumexp(L)  # target is 0 (since log(1) = 0)
 
-def vol_f_mix(u, csts, bulk_volume_fractions, delPhi):
+def calculate_volume_fractions_from_u(u, csts, bulk_volume_fractions, delPhi):
     """
     Given u, return solvent volume fractions v(u) (sum to 1, each in (0,1)).
     """
-    import numpy as np
     L = _log_num_terms_equil(csts, bulk_volume_fractions, delPhi, u)
     v, _ = exp_from_logs(L)
     v = np.clip(v, 1e-15, 1 - 1e-15)
@@ -112,12 +103,11 @@ def solve_u_equil(csts, bulk_volume_fractions, delPhi, u_left: float = -80.0, u_
         perfectly normalized (v is built from exp(L - logsumexp(L))).
     Returns (u_star, v(u_star)) and NEVER raises on bracketing failure.
     """
-    import numpy as np
     from scipy.optimize import brentq
 
     def g(u):
         # target: g(u) = logsumexp(L(u)) = 0  (i.e., sum of numerators == 1)
-        return vol_f_fun(u, csts, bulk_volume_fractions, delPhi)
+        return volume_fraction_constraint(u, csts, bulk_volume_fractions, delPhi)
 
     # 1) Try to bracket by expansion
     try:
@@ -141,7 +131,7 @@ def solve_u_equil(csts, bulk_volume_fractions, delPhi, u_left: float = -80.0, u_
     if np.isfinite(GL) and np.isfinite(GR) and GL * GR < 0:
         try:
             u_star = brentq(g, u_left, u_right, xtol=1e-12, rtol=1e-10, maxiter=200)
-            v = vol_f_mix(u_star, csts, bulk_volume_fractions, delPhi)
+            v = calculate_volume_fractions_from_u(u_star, csts, bulk_volume_fractions, delPhi)
             return float(u_star), v
         except Exception:
             pass  # fall through to scan/minimizer fallback
@@ -165,7 +155,7 @@ def solve_u_equil(csts, bulk_volume_fractions, delPhi, u_left: float = -80.0, u_
                 a, b = float(grid[i]), float(grid[i+1])
                 try:
                     u_star = brentq(g, a, b, xtol=1e-12, rtol=1e-10, maxiter=200)
-                    v = vol_f_mix(u_star, csts, bulk_volume_fractions, delPhi)
+                    v = calculate_volume_fractions_from_u(u_star, csts, bulk_volume_fractions, delPhi)
                     return float(u_star), v
                 except Exception:
                     # keep searching
@@ -174,7 +164,7 @@ def solve_u_equil(csts, bulk_volume_fractions, delPhi, u_left: float = -80.0, u_
         if np.any(ok):
             idx = np.argmin(np.abs(vals[ok]))
             u_star = float(grid[ok][idx])
-            v = vol_f_mix(u_star, csts, bulk_volume_fractions, delPhi)
+            v = calculate_volume_fractions_from_u(u_star, csts, bulk_volume_fractions, delPhi)
             return u_star, v
     except Exception:
         pass
@@ -193,7 +183,7 @@ def solve_u_equil(csts, bulk_volume_fractions, delPhi, u_left: float = -80.0, u_
         u_star = 0.0
 
     # This v is still normalized by construction; physics may be slightly off at this point but will not crash.
-    v = vol_f_mix(u_star, csts, bulk_volume_fractions, delPhi)
+    v = calculate_volume_fractions_from_u(u_star, csts, bulk_volume_fractions, delPhi)
     return float(u_star), v
 
 def _log_num_terms_noneq(csts, bulk_volume_fractions, delPhiOr, delPhiEl, u_or_us, EPS: float = 1e-12):
@@ -205,7 +195,6 @@ def _log_num_terms_noneq(csts, bulk_volume_fractions, delPhiOr, delPhiEl, u_or_u
         - u*scaleV_i  (or -us_i if you pass per-solvent 'us')
         + alphaVol_i * (delPhiEl^2)
     """
-    import numpy as np
     phi = np.asarray(bulk_volume_fractions, dtype=float)
 
     log_phi = np.full_like(phi, -np.inf, dtype=float)
@@ -223,12 +212,11 @@ def _log_num_terms_noneq(csts, bulk_volume_fractions, delPhiOr, delPhiEl, u_or_u
 
     return log_phi + log_sinhc(dpFrac, EPS=EPS) - vfrac + alphaFrac
 
-def vol_f_mix_non_eq(u_or_us, csts, bulk_volume_fractions, delPhiOr, delPhiEl):
+def calculate_volume_fractions_from_u_non_eq(u_or_us, csts, bulk_volume_fractions, delPhiOr, delPhiEl):
     """
     Non-equilibrium volume fractions using the same (log-domain) structure as equilibrium,
     just with separate delPhiOr and delPhiEl in the appropriate places.
     """
-    import numpy as np
     L = _log_num_terms_noneq(csts, bulk_volume_fractions, delPhiOr, delPhiEl, u_or_us)
     v, _ = exp_from_logs(L)
     v = np.clip(v, 1e-15, 1 - 1e-15)
@@ -239,9 +227,6 @@ def solve_dp(csts, D, ind, volume_fractions, dp_guess, EPS: float = 1e-12):
     Solve h(dp) = dp - rhs(dp) = 0 with a robust bracket (brentq).
     rhs(dp) = ||D|| / (1 + chi_el(v) + chi_or(v, dp))
     """
-    import numpy as np
-    from scipy.optimize import brentq
-
     Dx = float(D['Dx'].flat[ind]); Dz = float(D['Dz'].flat[ind])
     Dmag = np.hypot(Dx, Dz)
     if Dmag < EPS:
@@ -278,14 +263,12 @@ def solve_dp(csts, D, ind, volume_fractions, dp_guess, EPS: float = 1e-12):
 
 def calculate_electronic_susceptibility(csts, volume_fractions):
     """Electronic susceptibility: sum_i alphaRat_i * v_i (vectorized)."""
-    import numpy as np
     alphaRat = np.asarray(csts['alphaRat'], dtype=float)
     v = np.asarray(volume_fractions, dtype=float)
     return float(np.dot(alphaRat, v))
 
 def calculate_orientational_susceptibility(csts, volume_fractions, delPhi, EPS: float = 1e-12):
     """Orientational susceptibility (vectorized, stable small/large-x branches)."""
-    import numpy as np
     v          = np.asarray(volume_fractions, dtype=float)
     muRat      = np.asarray(csts['muRat'], dtype=float)
     muRatPref  = np.asarray(csts['muRatPref'], dtype=float)
@@ -346,7 +329,6 @@ def calculate_equilibrium_fields_at_point(
       4) Compute chiEl, chiOr, epsilon, local G
     On any failure, substitutes safe defaults so the outer loop can continue.
     """
-    import numpy as np
 
     nsolv = len(bulk_volume_fractions)
     out = np.zeros(nsolv + 7, dtype=float)
@@ -440,10 +422,6 @@ def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dp
     dpEl_x = -(Df['Dx'].flat[ind] + chiOr * dpOrx) / (1 + chiEl)
     dpEl_z = -(Df['Dz'].flat[ind] + chiOr * dpOrz) / (1 + chiEl)
     dpElMag = np.sqrt(dpEl_x**2 + dpEl_z**2)
-    
-    dpElEq_x = -(Di['Dx'].flat[ind] + chiOr * dpOrx) / (1 + chiEl)
-    dpElEq_z = -(Di['Dz'].flat[ind] + chiOr * dpOrz) / (1 + chiEl)
-    dpElEqMag = np.sqrt(dpElEq_x**2 + dpElEq_z**2)
     
     # Calculate us
     us = np.zeros(len(volume_fractions))
