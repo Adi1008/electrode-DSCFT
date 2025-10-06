@@ -390,10 +390,9 @@ def calculate_equilibrium_fields_at_point(
         H = float(np.asarray(grid['H']).flat[ind])
     except Exception:
         H = 1.0
-    vacCorr = 0.0
     try:
         G_local = H * (
-            csts['Gcoeff'] * ((0.5 + chiEl + chiOr) * (dpOut**2) - vacCorr)
+            csts['Gcoeff'] * ((0.5 + chiEl + chiOr) * (dpOut**2))
             - 2*np.pi*csts['aRat']*u_star
             - 2*np.pi*np.sum((v_final - np.asarray(bulk_volume_fractions, float)) * csts['scaleA3'])
         )
@@ -438,17 +437,14 @@ def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dp
     
     fields[0] = dpElMag
     
-    vacCorrOrig = csts['qf'][0]**2 / (2 * grid['r1_nd'].flat[ind]**4) + csts['qf'][1]**2 / (2 * grid['r2_nd'].flat[ind]**4)
-    vacCorr = 0
-    
-    fields[1] = grid['H'].flat[ind] * (csts['Gcoeff'] * ((1/2 + chiEl) * dpElMag**2 + chiOr * dpOr**2 - vacCorr)
+    fields[1] = grid['H'].flat[ind] * (csts['Gcoeff'] * ((1/2 + chiEl) * dpElMag**2 + chiOr * dpOr**2)
                                         - 2*np.pi*np.sum(csts['aRatVs'] * us * volume_fractions) - 2*np.pi*np.sum((volume_fractions - bulk_volume_fractions) * csts['scaleA3']))
     
-    fields[2] = grid['H'].flat[ind] * (csts['Gcoeff'] * ((1/2 + chiEl + chiOr) * dpOr**2 - vacCorr)
+    fields[2] = grid['H'].flat[ind] * (csts['Gcoeff'] * ((1/2 + chiEl + chiOr) * dpOr**2)
                                         - 2*np.pi*csts['aRat']*u - 2*np.pi*np.sum((volume_fractions - bulk_volume_fractions) * csts['scaleA3']))
     
     fields[3] = us[0] if len(us) > 0 else 0
-    fields[8] = grid['H'].flat[ind] * csts['Gcoeff'] * vacCorr
+    fields[8] = 0
     
     return fields
 
