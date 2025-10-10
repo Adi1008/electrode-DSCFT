@@ -660,7 +660,7 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
             volume_fractions_grids[solvent.name].flat[DSortInd[i]] = vfTot[i_solvent]                
     
     # Vacuum correction
-    vacCorr = (qf[0]**2/(2 * a1)) - (qf[0]/(8 * d))
+    vacCorr = (qf[0]**2/(2 * a1)) - (qf[0]**2/(8 * d))
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
     G_N = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / KCALBETA
