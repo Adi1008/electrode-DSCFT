@@ -25,10 +25,10 @@ def test_volume_fractions_sum_to_one():
 
 @pytest.mark.parametrize("ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, include_image_charge, expected",
                          [
-                             ('li1', ['meoh'], [1.0], 3, 60, 100, False, -117.57764295289356),
-                             ('li1', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 40, 60, False, -138.9290556100102),
-                             ('li1', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 40, 40, True, -139.86720088407628),
-                             ('li1', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 20, 40, 40, True, -138.7575157873044),
+                             ('li1', ['meoh'], [1.0], 3, 60, 100, False, -104.30664974622975),
+                             ('li1', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 40, 60, False, -123.55366502454352),
+                             ('li1', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 40, 40, True, -124.49181029860961),
+                             ('li1', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 20, 40, 40, True, -136.68352439690443),
                              ('li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 20, 40, 40, True, 6.223274352093608e-07),
                          ])
 def test_calculate_equilibrium_solvation_energy(ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, include_image_charge, expected):

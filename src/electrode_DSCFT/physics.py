@@ -566,14 +566,8 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
         for i_solvent, solvent in enumerate(solvents):
             volume_fractions_grids[solvent.name].flat[DSortInd[i]] = vfTot[i_solvent]
     
-    # print q and a1 and a2 and d
-    print("q:", q)
-    print("a1:", a1)
-    print("a2:", a2)
-    print("d:", d)
-    
     # Vacuum correction
-    vacCorr = q[0]**2 / (2 * a1) - q[0]**2 / (4 * d) * ((a2 * d) / (d**2 - a2**2) - np.arctanh(a2 / d))
+    vacCorr = ((q[0]**2)/(2 * a1)) - ((q[0]**2)/(8 * d))
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
     # vacCorrDim = 5
@@ -665,15 +659,8 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
         for i_solvent, solvent in enumerate(solvents):
             volume_fractions_grids[solvent.name].flat[DSortInd[i]] = vfTot[i_solvent]                
     
-    # print q and a1 and a2 and d
-    print("q:", q)
-    print("qf:", qf)
-    print("a1:", a1)
-    print("a2:", a2)
-    print("d:", d)
-    
     # Vacuum correction
-    vacCorr = qf[0]**2 / (2 * a1) - qf[0]**2 / (4 * d) * ((a2 * d) / (d**2 - a2**2) - np.arctanh(a2 / d))
+    vacCorr = (qf[0]**2/(2 * a1)) - (qf[0]/(8 * d))
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
     G_N = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / KCALBETA
