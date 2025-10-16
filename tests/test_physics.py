@@ -1,4 +1,4 @@
-# tests/test_physics.test_physics
+# tests/test_physics.py
 
 import numpy as np
 import pytest
