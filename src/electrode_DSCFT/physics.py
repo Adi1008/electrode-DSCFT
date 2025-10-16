@@ -682,3 +682,158 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
         print(f'lambda = {lambda_reorg} kcal/mol')
 
     return lambda_reorg, G_N, G_P
+
+def calculate_g_curves(
+    solvents,
+    initial_ion,
+    final_ion,
+    bulk_volume_fractions,
+    distance,
+    num_points=10,
+    zeta_range=(-0.5, 1.5),
+    sigma_points=40,
+    tau_points=40,
+    include_image_charge=True,
+    verbose=True,
+    overpotential=0.0
+):
+    """
+    Calculate free energy curves for reactant and product states along charge transfer reaction coordinate.
+
+    The reaction coordinate (zeta) interpolates the ion charge from the initial
+    (reactant) state to the final (product) state:
+    
+        q(zeta) = q_initial + (q_final - q_initial) × zeta
+    
+    Two free energy curves are calculated:
+    - G_R(zeta): Free energy on the reactant surface (initial ion geometry)
+    - G_P(zeta): Free energy on the product surface (final ion geometry)
+    
+    Parameters
+    ----------
+    solvents : list of Solvent
+        Solvents in the mixture
+    initial_ion : Ion
+        Ion in the initial (reactant) state
+    final_ion : Ion
+        Ion in the final (product) state
+    bulk_volume_fractions : array-like
+        Volume fractions of solvents (must sum to 1)
+    distance : float
+        Distance from ion center to electrode surface (Angstroms)
+    num_points : int, optional
+        Number of points along reaction coordinate (default: 50)
+    zeta_range : tuple, optional
+        Range of reaction coordinate (default: (-0.5, 1.5))
+    sigma_points : int, optional
+        Grid points in sigma direction (default: 40)
+    tau_points : int, optional
+        Grid points in tau direction (default: 40)
+    include_image_charge : bool, optional
+        Include image charge in electrode (default: True)
+    verbose : bool, optional
+        Show progress information (default: True)
+    
+    Returns
+    -------
+    zeta : ndarray
+        Reaction coordinate values
+    G_R : ndarray
+        Free energy on reactant surface (kcal/mol)
+    G_P : ndarray
+        Free energy on product surface (kcal/mol)
+    
+    Notes
+    -----
+    At zeta = 0, the system is in the reactant (initial) state.
+    At zeta = 1, the system is in the product (final) state.
+
+    G_R(zeta) is computed by equilibrating the solvent to the intermediate charge q(zeta)
+    while maintaining the initial ion geometry, then evaluating the free energy with
+    the actual initial charges.
+    
+    G_P(zeta) is computed by equilibrating the solvent to the intermediate charge q(zeta)
+    while maintaining the final ion geometry, then evaluating the free energy with
+    the actual final charges.
+    """
+    
+    _validate_volume_fractions(bulk_volume_fractions)
+    
+    G_R_ref, _, _ = calculate_equilibrium_fields(
+        solvents, initial_ion, bulk_volume_fractions, distance,
+        sigma_points, tau_points, include_image_charge, verbose=False
+    )
+    
+    G_P_ref, _, _ = calculate_equilibrium_fields(
+        solvents, final_ion, bulk_volume_fractions, distance,
+        sigma_points, tau_points, include_image_charge, verbose=False
+    )
+    
+    # Initialize reaction coordinate and free energy arrays
+    zeta_vals = np.linspace(zeta_range[0], zeta_range[1], num_points, endpoint=True)
+    G_R = np.zeros(num_points)
+    G_P = np.zeros(num_points)
+
+    for i, zeta in enumerate(tqdm(zeta_vals, desc="Calculating free energy curves for each zeta", disable=not verbose)):
+        # Interpolate charge along reaction coordinate
+        intermediate_charge = initial_ion.charge + (final_ion.charge - initial_ion.charge) * zeta
+        
+        # Create intermediate ion with reactant geometry
+        intermediate_ion_R = components.Ion(
+            charge=intermediate_charge,
+            radius=initial_ion.radius_angstroms,
+            name="intermediate_R"
+        )
+        
+        # Create intermediate ion with product geometry
+        intermediate_ion_P = components.Ion(
+            charge=intermediate_charge,
+            radius=final_ion.radius_angstroms,
+            name="intermediate_P"
+        )
+        
+        # G_R: Reactant surface (initial geometry, equilibrated to intermediate charge)
+        G_R[i] = calculate_nonequilibrium_fields(
+            solvents, intermediate_ion_R, initial_ion, bulk_volume_fractions, distance,
+            sigma_points, tau_points, include_image_charge, verbose=False
+        ) - G_R_ref
+        
+        # G_P: Product surface (final geometry, equilibrated to intermediate charge)
+        G_P[i] = calculate_nonequilibrium_fields(
+            solvents, intermediate_ion_P, final_ion, bulk_volume_fractions, distance,
+            sigma_points, tau_points, include_image_charge, verbose=False
+        ) - G_P_ref
+    
+    # placeholder, I know this isn't quite right
+    delta_G_diff = overpotential
+    
+    min_G_R = np.min(G_R)
+    min_G_P = np.min(G_P)
+    
+    # shift both curves so that their minima are at zero
+    G_R -= min_G_R
+    G_P -= min_G_P
+    
+    # then, shift G_P so that the difference between minima is delta_G_diff
+    G_P += delta_G_diff
+
+
+    if verbose:
+        print(f"\nFree energy curve calculation complete")
+        idx_0 = np.argmin(np.abs(zeta_vals))
+        idx_1 = np.argmin(np.abs(zeta_vals - 1.0))
+        print(f"G_R(zeta=0) = {G_R[idx_0]:.2f} kcal/mol (should be ~0)")
+        print(f"G_P(zeta=1) = {G_P[idx_1]:.2f} kcal/mol")
+        
+        # Find crossing point if curves cross
+        for i in range(len(zeta_vals) - 1):
+            if (G_R[i] - G_P[i]) * (G_R[i+1] - G_P[i+1]) < 0:
+                # Linear interpolation to find crossing
+                zeta_cross = zeta_vals[i] + (zeta_vals[i+1] - zeta_vals[i]) * \
+                    (G_P[i] - G_R[i]) / ((G_R[i+1] - G_P[i+1]) - (G_R[i] - G_P[i]))
+                G_cross = G_R[i] + (G_R[i+1] - G_R[i]) * (zeta_cross - zeta_vals[i]) / \
+                    (zeta_vals[i+1] - zeta_vals[i])
+                print(f"Curves cross at zeta ≈ {zeta_cross:.3f}, G ≈ {G_cross:.2f} kcal/mol")
+                break
+    
+    return zeta_vals, G_R, G_P
