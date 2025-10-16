@@ -49,3 +49,15 @@ def test_calculate_reorganization_energy(initial_ion_name, final_ion_name, solve
     solvents = [components.Solvent(s) for s in solvent_names]
     lambda_reorg, _, _ = physics.calculate_reorganization_energy(solvents, ionR, ionP, volume_fractions, distance_to_electrode, sigma_points=sigma_points, tau_points=tau_points, include_image_charge=include_image_charge, verbose=False)
     assert np.isclose(lambda_reorg, expected)
+
+@pytest.mark.parametrize("initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, num_points, zeta_range, include_image_charge, expected_G_R, expected_G_P",
+                         [
+                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 3, (-0.1, 1.1), False, [0, 8.03496597, 69.2281026], [38.17889863, 9.96047816, 0.])
+                         ])
+def test_calculate_g_curves(initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, num_points, zeta_range, include_image_charge, expected_G_R, expected_G_P):
+    ionR = components.Ion(initial_ion_name)
+    ionP = components.Ion(final_ion_name)
+    solvents = [components.Solvent(s) for s in solvent_names]
+    zeta_vals, G_R, G_P = physics.calculate_g_curves(solvents, initial_ion=ionR, final_ion=ionP, bulk_volume_fractions=volume_fractions, distance=distance_to_electrode, zeta_range=zeta_range, num_points=num_points, include_image_charge=include_image_charge, verbose=False)
+    assert np.allclose(G_R, expected_G_R, rtol=1e-5)
+    assert np.allclose(G_P, expected_G_P, rtol=1e-5)
