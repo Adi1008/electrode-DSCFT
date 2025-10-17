@@ -7,11 +7,9 @@ from tqdm import tqdm
 
 from electrode_DSCFT import constants, geometry, components
 
-TEMP = constants.TEMP
-BETA = constants.BETA
-KCALBETA = constants.KCALBETA
 EPSILON_0 = constants.EPSILON_0
 E = constants.E
+DEFAULT_TEMP = constants.DEFAULT_TEMP
 
 def log_sinhc(x, EPS: float = 1e-12):
     """
@@ -474,23 +472,24 @@ def _calculate_displacement_fields(q_pair, grid):
     Dmag2 = np.abs(q_pair[1]/grid['r2_nd']**2)
     return Dx, Dz, Dmag, Dmag1, Dmag2
 
-def _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde):
+def _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde, temperature: float):
+    beta = constants.calculate_beta(temperature)
     csts = {
         'alphaRat': alpha / (v * EPSILON_0),
-        'muRat': (BETA * E * muBar) / (4 * np.pi * EPSILON_0 * a_tilde**2),
+        'muRat': (beta * E * muBar) / (4 * np.pi * EPSILON_0 * a_tilde**2),
         'muRatPref': ((4 * np.pi * a_tilde**2) * muBar) / (E * v),
         'aRat': ((f * a_tilde)**3) / v_tilde,
         'aRatVs': ((f * a_tilde)**3) / v,
-        'Gcoeff': (BETA * E**2 * f**3) / (8 * np.pi * EPSILON_0 * a_tilde),
-        'Gvaccoeff': (BETA * E**2) / (4 * np.pi * EPSILON_0 * a_tilde),
+        'Gcoeff': (beta * E**2 * f**3) / (8 * np.pi * EPSILON_0 * a_tilde),
+        'Gvaccoeff': (beta * E**2) / (4 * np.pi * EPSILON_0 * a_tilde),
         'scaleV': v / v_tilde,
-        'alphaVol': alpha * (BETA * E**2) / (32 * (np.pi**2) * (EPSILON_0**2) * (a_tilde**4)),
+        'alphaVol': alpha * (beta * E**2) / (32 * (np.pi**2) * (EPSILON_0**2) * (a_tilde**4)),
         'q': q,
         'scaleA3': (f * a_tilde)**3 / v
     }
     return csts
 
-def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, verbose=True):
+def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, temperature: float = DEFAULT_TEMP, verbose=True):
     """Calculate equilibrium fields for ion pair"""
 
     _validate_volume_fractions(bulk_volume_fractions)
@@ -516,7 +515,7 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     f = grid['parameters']['f']
     
     # Constants structure
-    csts = _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde)
+    csts = _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde, temperature)
     
     # Build grid
     sigma = grid['sigma']
@@ -573,13 +572,14 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     # vacCorrDim = 5
     
     # Calculate solvation free energy
-    G_solv = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / KCALBETA
-    
+    kcalbeta = constants.calculate_kcalbeta(temperature)
+    G_solv = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / kcalbeta
+
     fields = {'volume_fractions': volume_fractions_grids, 'Gmat': Gmat, 'dpEq': dpEq, 'epsEq': epsEq, 'chiOrEq': chiOrEq, 'chiElEq': chiElEq}
     
     return G_solv, grid, fields
 
-def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, verbose=True):
+def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, temperature: float = DEFAULT_TEMP, verbose=True):
     """Calculate nonequilibrium fields for ion pair"""
                 
     _validate_volume_fractions(bulk_volume_fractions)
@@ -606,7 +606,7 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     f = grid['parameters']['f']
     
     # Constants structure
-    csts = _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde)
+    csts = _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde, temperature)
     
     # Build grid
     sigma = grid['sigma']
@@ -663,17 +663,18 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     vacCorr = (qf[0]**2/(2 * a1)) - (qf[0]**2/(8 * d))
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
-    G_N = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / KCALBETA
-    
+    kcalbeta = constants.calculate_kcalbeta(temperature)
+    G_N = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / kcalbeta
+
     return G_N
 
-def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, verbose=True):
+def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True):
     """Calculate reorganization energy for charge transfer"""
     
     _validate_volume_fractions(bulk_volume_fractions)
 
-    G_N = calculate_nonequilibrium_fields(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, verbose=verbose)
-    G_P, _, _ = calculate_equilibrium_fields(solvents, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, verbose=verbose)
+    G_N = calculate_nonequilibrium_fields(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose)
+    G_P, _, _ = calculate_equilibrium_fields(solvents, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose)
 
     lambda_reorg = G_N - G_P
     if verbose:
@@ -694,6 +695,7 @@ def calculate_g_curves(
     sigma_points=40,
     tau_points=40,
     include_image_charge=True,
+    temperature: float = DEFAULT_TEMP,
     verbose=True,
     overpotential=0.0
 ):
@@ -761,12 +763,12 @@ def calculate_g_curves(
     
     G_R_ref, _, _ = calculate_equilibrium_fields(
         solvents, initial_ion, bulk_volume_fractions, distance,
-        sigma_points, tau_points, include_image_charge, verbose=False
+        sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False
     )
     
     G_P_ref, _, _ = calculate_equilibrium_fields(
         solvents, final_ion, bulk_volume_fractions, distance,
-        sigma_points, tau_points, include_image_charge, verbose=False
+        sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False
     )
     
     # Initialize reaction coordinate and free energy arrays
@@ -795,13 +797,13 @@ def calculate_g_curves(
         # G_R: Reactant surface (initial geometry, equilibrated to intermediate charge)
         G_R[i] = calculate_nonequilibrium_fields(
             solvents, intermediate_ion_R, initial_ion, bulk_volume_fractions, distance,
-            sigma_points, tau_points, include_image_charge, verbose=False
+            sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False
         ) - G_R_ref
         
         # G_P: Product surface (final geometry, equilibrated to intermediate charge)
         G_P[i] = calculate_nonequilibrium_fields(
             solvents, intermediate_ion_P, final_ion, bulk_volume_fractions, distance,
-            sigma_points, tau_points, include_image_charge, verbose=False
+            sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False
         ) - G_P_ref
     
     # placeholder, I know this isn't quite right

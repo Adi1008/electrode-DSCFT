@@ -52,7 +52,9 @@ def test_calculate_reorganization_energy(initial_ion_name, final_ion_name, solve
 
 @pytest.mark.parametrize("initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, num_points, zeta_range, include_image_charge, expected_G_R, expected_G_P",
                          [
-                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 3, (-0.1, 1.1), False, [0, 8.03496597, 69.2281026], [38.17889863, 9.96047816, 0.])
+                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 3, (-0.1, 1.1), False, [0, 8.03496597, 69.2281026], [38.17889863, 9.96047816, 0.]),
+                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 3, (-0.1, 1.1), True, [0, 5.9721498, 59.69001595], [28.09876051, 8.05057317, 0.])
+
                          ])
 def test_calculate_g_curves(initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, num_points, zeta_range, include_image_charge, expected_G_R, expected_G_P):
     ionR = components.Ion(initial_ion_name)
