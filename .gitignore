@@ -12,7 +12,7 @@ wheels/
 # Notebooks and images for prototyping
 .ipynb_checkpoints
 notebooks/*prototyping*.ipynb
-notebooks/demo*.png
+notebooks/*.png
 
 # Random
 .DS_Store
