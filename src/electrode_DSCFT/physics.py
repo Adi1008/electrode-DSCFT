@@ -672,8 +672,10 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
     """Calculate reorganization energy for charge transfer"""
     
     _validate_volume_fractions(bulk_volume_fractions)
+    
+    noneq_ion = components.Ion(charge=ionR.charge, radius=ionP.radius_angstroms, name="noneq_ion")
 
-    G_N = calculate_nonequilibrium_fields(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose)
+    G_N = calculate_nonequilibrium_fields(solvents, noneq_ion, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose)
     G_P, _, _ = calculate_equilibrium_fields(solvents, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose)
 
     lambda_reorg = G_N - G_P
