@@ -13,6 +13,7 @@ wheels/
 .ipynb_checkpoints
 notebooks/*prototyping*.ipynb
 notebooks/*.png
+notebooks/animation
 
 # Random
 .DS_Store
