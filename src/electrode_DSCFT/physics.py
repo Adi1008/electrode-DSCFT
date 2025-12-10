@@ -320,18 +320,11 @@ def calculate_equilibrium_fields_at_point(
     EPS: float = 1e-12,
 ):
     """
-    Crash-proof equilibrium point solve:
-      1) Solve u via solve_u_equil (now robust: never raises)
-      2) Solve dp via solve_dp (wrapped: if it fails, use dp=0)
-      3) Re-solve u at dpOut
-      4) Compute chiEl, chiOr, epsilon, local G
-    On any failure, substitutes safe defaults so the outer loop can continue.
+    Equilibrium point solve returning a labeled dictionary of results.
     """
-
     nsolv = len(bulk_volume_fractions)
-    out = np.zeros(nsolv + 7, dtype=float)
 
-    # defaults (bulk-like) in case everything fails
+    # Defaults (bulk-like) in case everything fails
     phi_bulk = np.asarray(bulk_volume_fractions, dtype=float)
     if phi_bulk.sum() <= 0:
         phi_bulk = np.ones_like(phi_bulk) / max(1, len(phi_bulk))
@@ -344,13 +337,14 @@ def calculate_equilibrium_fields_at_point(
     except Exception:
         u1, v1 = 0.0, phi_bulk
 
-    v1 = np.clip(v1, 1e-15, 1 - 1e-15); v1 = v1 / v1.sum()
+    v1 = np.clip(v1, 1e-15, 1 - 1e-15)
+    v1 = v1 / v1.sum()
 
     # 2) dp with v1
     try:
         dpOut = solve_dp(csts, D, ind, v1, dpGuess, EPS=EPS)
     except Exception:
-        dpOut = 0.0  # neutral fallback
+        dpOut = 0.0
 
     # 3) final u, v at dpOut
     try:
@@ -358,7 +352,8 @@ def calculate_equilibrium_fields_at_point(
     except Exception:
         u_star, v_final = u1, v1
 
-    v_final = np.clip(v_final, 1e-15, 1 - 1e-15); v_final = v_final / v_final.sum()
+    v_final = np.clip(v_final, 1e-15, 1 - 1e-15)
+    v_final = v_final / v_final.sum()
 
     # 4) susceptibilities (guarded)
     try:
@@ -381,15 +376,14 @@ def calculate_equilibrium_fields_at_point(
     except Exception:
         chiEl, chiOr = 0.0, 0.0
 
-    epsilon_rel = 1.0 + chiEl + chiOr
-
     # local free-energy density (guarded)
     try:
-        H = float(np.asarray(grid['H']).flat[ind])
+        H_val = float(np.asarray(grid['H']).flat[ind])
     except Exception:
-        H = 1.0
+        H_val = 1.0
+        
     try:
-        G_local = H * (
+        G_local = H_val * (
             csts['Gcoeff'] * ((0.5 + chiEl + chiOr) * (dpOut**2))
             - 2*np.pi*csts['aRat']*u_star
             - 2*np.pi*np.sum((v_final - np.asarray(bulk_volume_fractions, float)) * csts['scaleA3'])
@@ -397,30 +391,32 @@ def calculate_equilibrium_fields_at_point(
     except Exception:
         G_local = 0.0
 
-    # pack outputs (keep your existing layout)
-    out[0] = chiOr
-    out[1] = epsilon_rel
-    out[2] = float(u_star)
-    out[3] = float(dpOut)
-    out[4] = float(chiEl)
-    out[5] = float(G_local)
-    out[6:6+nsolv] = v_final
-    return out
+    return {
+        'chiOr': chiOr,
+        'chiEl': chiEl,
+        'u': float(u_star),
+        'dp': float(dpOut),
+        'G_local': float(G_local),
+        'volume_fractions': v_final
+    }
 
 def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dpOr, u, volume_fractions, bulk_volume_fractions, grid):
-    """Calculate non-equilibrium field at a point for ion pair"""
-    fields = np.zeros(10)
-    
+    """
+    Calculate non-equilibrium field at a point for ion pair, returning a dictionary.
+    """
     # Calculate displacement fields
+    # Note: dpOr is the equilibrium displacement of the reactant state (Reference)
     dpOrx = -Di['Dx'].flat[ind] / (1 + chiEl + chiOr)
     dpOrz = -Di['Dz'].flat[ind] / (1 + chiEl + chiOr)
     dpOrMag = np.sqrt(dpOrx**2 + dpOrz**2)
     
+    # dpEl is the displacement field responding to the new charge (Product) 
+    # but screened by the old solvent structure (frozen chiOr)
     dpEl_x = -(Df['Dx'].flat[ind] + chiOr * dpOrx) / (1 + chiEl)
     dpEl_z = -(Df['Dz'].flat[ind] + chiOr * dpOrz) / (1 + chiEl)
     dpElMag = np.sqrt(dpEl_x**2 + dpEl_z**2)
     
-    # Calculate us
+    # Calculate us (non-equilibrium Lagrange multipliers)
     us = np.zeros(len(volume_fractions))
     dpFrac = csts['muRat'] * dpOrMag
     alphaFrac = csts['alphaVol'] * (dpElMag**2)
@@ -429,22 +425,28 @@ def calculate_nonequilibrium_fields_at_point(csts, Di, Df, ind, chiOr, chiEl, dp
         if bulk_volume_fractions[i] == 0 or volume_fractions[i] == 0:
             us[i] = 0
         elif dpFrac[i] > 10:
+             # Large argument approximation
             us[i] = alphaFrac[i] - np.log(volume_fractions[i] / bulk_volume_fractions[i]) - np.log(dpFrac[i]) - np.log(2) + dpFrac[i]
         else:
             us[i] = alphaFrac[i] - np.log((volume_fractions[i] / bulk_volume_fractions[i]) * (dpFrac[i] / np.sinh(dpFrac[i])))
     
-    fields[0] = dpElMag
+    # Free energy density components
+    # G_local: The non-equilibrium free energy density
+    G_local = grid['H'].flat[ind] * (csts['Gcoeff'] * ((0.5 + chiEl) * dpElMag**2 + chiOr * dpOr**2)
+                                        - 2*np.pi*np.sum(csts['aRatVs'] * us * volume_fractions) 
+                                        - 2*np.pi*np.sum((volume_fractions - bulk_volume_fractions) * csts['scaleA3']))
     
-    fields[1] = grid['H'].flat[ind] * (csts['Gcoeff'] * ((1/2 + chiEl) * dpElMag**2 + chiOr * dpOr**2)
-                                        - 2*np.pi*np.sum(csts['aRatVs'] * us * volume_fractions) - 2*np.pi*np.sum((volume_fractions - bulk_volume_fractions) * csts['scaleA3']))
+    # G_ref: A reference energy density (closest to the equilibrium state of the reactant)
+    G_ref = grid['H'].flat[ind] * (csts['Gcoeff'] * ((0.5 + chiEl + chiOr) * dpOr**2)
+                                        - 2*np.pi*csts['aRat']*u 
+                                        - 2*np.pi*np.sum((volume_fractions - bulk_volume_fractions) * csts['scaleA3']))
     
-    fields[2] = grid['H'].flat[ind] * (csts['Gcoeff'] * ((1/2 + chiEl + chiOr) * dpOr**2)
-                                        - 2*np.pi*csts['aRat']*u - 2*np.pi*np.sum((volume_fractions - bulk_volume_fractions) * csts['scaleA3']))
-    
-    fields[3] = us[0] if len(us) > 0 else 0
-    fields[8] = 0
-    
-    return fields
+    return {
+        'dpEl': dpElMag,
+        'G_local': G_local,
+        'G_ref': G_ref,
+        'us': us
+    }
 
 def _validate_volume_fractions(bulk_volume_fractions: np.ndarray) -> None:
     """Raise ValueError if volume fractions don't sum to 1."""
@@ -489,13 +491,12 @@ def _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde, temperature: f
     }
     return csts
 
-def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, temperature: float = DEFAULT_TEMP, verbose=True):
+def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True):
     """Calculate equilibrium fields for ion pair"""
 
     _validate_volume_fractions(bulk_volume_fractions)
 
     image_charge = _make_image_charge(ion, include_image_charge)
-
     ions = [ion, image_charge]
 
     # Get solvent properties
@@ -510,8 +511,8 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     grid = geometry.construct_bispherical_grid(ion, image_charge, d, sigma_points, tau_points)
     a_tilde = grid['parameters']['a_tilde']
     a1 = grid['parameters']['a1']
-    a2 = grid['parameters']['a2']
-    d = grid['parameters']['distance_nd']
+    # a2 = grid['parameters']['a2'] # unused
+    d_nd = grid['parameters']['distance_nd']
     f = grid['parameters']['f']
     
     # Constants structure
@@ -536,7 +537,8 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     }
     Gmat = np.zeros_like(sigma)
     dpEq = np.zeros_like(sigma)
-    epsEq = np.zeros_like(sigma)
+    epsEq = np.zeros_like(sigma)  # Static dielectric constant
+    epsOpEq = np.zeros_like(sigma) # Optical dielectric constant (New)
     chiOrEq = np.zeros_like(sigma)
     chiElEq = np.zeros_like(sigma)
     
@@ -549,37 +551,55 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     
     # Main calculation loop
     for i in tqdm(range(len(DSortInd)), desc="Calculating field points", disable=not verbose):
-        fieldEq = calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, Di, DSortInd[i], uGuess, dpGuess, grid)
+        # Call the refactored helper (returns dict)
+        res = calculate_equilibrium_fields_at_point(
+            csts, bulk_volume_fractions, Di, DSortInd[i], uGuess, dpGuess, grid
+        )
         
-        chiOr = fieldEq[0]
-        chiOrEq.flat[DSortInd[i]] = chiOr
-        epsEq.flat[DSortInd[i]] = fieldEq[1]
-        uGuess = fieldEq[2]
-        dpGuess = fieldEq[3]
-        dpEq.flat[DSortInd[i]] = fieldEq[3]
-        chiEl = fieldEq[4]
-        chiElEq.flat[DSortInd[i]] = chiEl
-        Gmat.flat[DSortInd[i]] = fieldEq[5]
-        vfTot = fieldEq[6:6+len(bulk_volume_fractions)]
-        # Populate the dictionary for the current grid point
+        # Unpack results using keys
+        idx = DSortInd[i]
+        
+        chiOrEq.flat[idx] = res['chiOr']
+        chiElEq.flat[idx] = res['chiEl']
+        
+        # Static and optical dielectric constants
+        epsEq.flat[idx] = 1.0 + res['chiEl'] + res['chiOr']
+        epsOpEq.flat[idx] = 1.0 + res['chiEl']
+
+        dpEq.flat[idx] = res['dp']
+        Gmat.flat[idx] = res['G_local']
+        
+        # Update guesses for next iteration
+        uGuess = res['u']
+        dpGuess = res['dp']
+        
+        # Store volume fractions
+        vfTot = res['volume_fractions']
         for i_solvent, solvent in enumerate(solvents):
-            volume_fractions_grids[solvent.name].flat[DSortInd[i]] = vfTot[i_solvent]
+            volume_fractions_grids[solvent.name].flat[idx] = vfTot[i_solvent]
     
     # Vacuum correction
-    vacCorr = ((q[0]**2)/(2 * a1)) - ((q[0]**2)/(8 * d))
+    vacCorr = ((q[0]**2)/(2 * a1)) - ((q[0]**2)/(8 * d_nd))
     vacCorrDim = vacCorr * csts['Gvaccoeff']
-    
-    # vacCorrDim = 5
     
     # Calculate solvation free energy
     kcalbeta = constants.calculate_kcalbeta(temperature)
     G_solv = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / kcalbeta
 
-    fields = {'volume_fractions': volume_fractions_grids, 'Gmat': Gmat, 'dpEq': dpEq, 'epsEq': epsEq, 'chiOrEq': chiOrEq, 'chiElEq': chiElEq}
+    # Return fields dict with explicit Optical Constant
+    fields = {
+        'volume_fractions': volume_fractions_grids, 
+        'Gmat': Gmat, 
+        'dpEq': dpEq, 
+        'epsEq': epsEq,   # Static
+        'epsOpEq': epsOpEq, # Optical (New)
+        'chiOrEq': chiOrEq, 
+        'chiElEq': chiElEq
+    }
     
     return G_solv, grid, fields
 
-def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volume_fractions, d, sigma_points = 40, tau_points = 40, include_image_charge = True, temperature: float = DEFAULT_TEMP, verbose=True):
+def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True):
     """Calculate nonequilibrium fields for ion pair"""
                 
     _validate_volume_fractions(bulk_volume_fractions)
@@ -602,7 +622,7 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     a_tilde = grid['parameters']['a_tilde']
     a1 = grid['parameters']['a1']
     a2 = grid['parameters']['a2']
-    d = grid['parameters']['distance_nd']
+    d_nd = grid['parameters']['distance_nd']
     f = grid['parameters']['f']
     
     # Constants structure
@@ -613,7 +633,7 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     x = grid['x_nd']
     z = grid['z_nd']
     
-    # Calculate displacement fields
+    # Calculate displacement fields (Initial State / Reactant)
     Dx, Dz, Dmag, Dmag1, Dmag2 = _calculate_displacement_fields(q, grid)
     Di = {
             'x': x, 'z': z, 'Dx': Dx, 'Dz': Dz,
@@ -621,8 +641,8 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
             'r1': grid['r1_nd'], 'q1': q[0]
         }
                 
+    # Calculate displacement fields (Final State / Product)
     qf = [ion.charge for ion in ionsP]
-
     csts['qf'] = np.array(qf)
     
     Dx_f = qf[0] / grid['r1_nd']**2 * grid['cos1'] + qf[1] / grid['r2_nd']**2 * grid['cos2']
@@ -634,7 +654,15 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     volume_fractions_grids = {
         solvent.name: np.zeros_like(sigma) for solvent in solvents
     }
+    
+    # Initialize Field Grids
     Gmat = np.zeros_like(sigma)
+    dpEq = np.zeros_like(sigma)      # Equilibrium displacement (Reactant)
+    dpEl = np.zeros_like(sigma)      # Non-equilibrium displacement (Product)
+    epsEq = np.zeros_like(sigma)     # Static Dielectric Constant
+    epsOpEq = np.zeros_like(sigma)   # Optical Dielectric Constant
+    chiOrEq = np.zeros_like(sigma)
+    chiElEq = np.zeros_like(sigma)
     
     # Sort by displacement magnitude
     Dmag_flat = Dmag.flatten()
@@ -644,29 +672,66 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     uGuess = 1e-10
     
     # Main calculation loop
-    for i in tqdm(range(len(DSortInd)), desc="Calculating field points", disable = not verbose):            
-        fieldEq = calculate_equilibrium_fields_at_point(csts, bulk_volume_fractions, Di, DSortInd[i], uGuess, dpGuess, grid, 1e-4)
-        chiOr = fieldEq[0]
-        uGuess = fieldEq[2]
-        dpGuess = fieldEq[3]
-        chiEl = fieldEq[4]
-        Gmat.flat[DSortInd[i]] = fieldEq[5]
-        vfTot = fieldEq[6:6+len(bulk_volume_fractions)]
-        fieldNonEq = calculate_nonequilibrium_fields_at_point(csts, Di, Df, DSortInd[i], chiOr, chiEl,
-                                                            dpGuess, uGuess, vfTot, bulk_volume_fractions, grid)
-        Gmat.flat[DSortInd[i]] = fieldNonEq[1]
-        # Populate the dictionary for the current grid point
+    for i in tqdm(range(len(DSortInd)), desc="Calculating field points", disable=not verbose):
+        idx = DSortInd[i]
+        
+        # 1. Solve Equilibrium (Reactant State)
+        # Note: We use the helper that now returns a dict
+        resEq = calculate_equilibrium_fields_at_point(
+            csts, bulk_volume_fractions, Di, idx, uGuess, dpGuess, grid, 1e-4
+        )
+        
+        # Unpack Equilibrium Results
+        chiOr = resEq['chiOr']
+        chiEl = resEq['chiEl']
+        u_val = resEq['u']
+        dp_val = resEq['dp']
+        vfTot = resEq['volume_fractions']
+        
+        # Update guesses
+        uGuess = u_val
+        dpGuess = dp_val
+        
+        # Store Equilibrium Fields
+        chiOrEq.flat[idx] = chiOr
+        chiElEq.flat[idx] = chiEl
+        dpEq.flat[idx] = dp_val
+        epsEq.flat[idx] = 1.0 + chiEl + chiOr
+        epsOpEq.flat[idx] = 1.0 + chiEl
+        
+        # Store Volume Fractions
         for i_solvent, solvent in enumerate(solvents):
-            volume_fractions_grids[solvent.name].flat[DSortInd[i]] = vfTot[i_solvent]                
-    
-    # Vacuum correction
-    vacCorr = (qf[0]**2/(2 * a1)) - (qf[0]**2/(8 * d))
+            volume_fractions_grids[solvent.name].flat[idx] = vfTot[i_solvent]
+
+        # 2. Solve Non-Equilibrium (Product State with Frozen Solvent)
+        resNonEq = calculate_nonequilibrium_fields_at_point(
+            csts, Di, Df, idx, chiOr, chiEl, dp_val, u_val, vfTot, bulk_volume_fractions, grid
+        )
+        
+        # Store Non-Equilibrium Fields
+        Gmat.flat[idx] = resNonEq['G_local']
+        dpEl.flat[idx] = resNonEq['dpEl']
+
+    # Vacuum correction (using Product charge)
+    vacCorr = (qf[0]**2/(2 * a1)) - (qf[0]**2/(8 * d_nd))
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
     kcalbeta = constants.calculate_kcalbeta(temperature)
     G_N = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / kcalbeta
 
-    return G_N
+    # Pack fields into dictionary
+    fields = {
+        'volume_fractions': volume_fractions_grids,
+        'Gmat': Gmat,
+        'dpEq': dpEq,     # Reactant state displacement
+        'dpEl': dpEl,     # Product state displacement (non-eq)
+        'epsEq': epsEq,   # Static dielectric constant (frozen)
+        'epsOpEq': epsOpEq, # Optical dielectric constant
+        'chiOrEq': chiOrEq,
+        'chiElEq': chiElEq
+    }
+
+    return G_N, grid, fields
 
 def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True):
     """Calculate reorganization energy for charge transfer"""
@@ -675,7 +740,10 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
     
     noneq_ion = components.Ion(charge=ionR.charge, radius=ionP.radius_angstroms, name="noneq_ion")
 
-    G_N = calculate_nonequilibrium_fields(solvents, noneq_ion, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose)
+    # Unpack tuple return: (G_N, grid, fields)
+    G_N, _, _ = calculate_nonequilibrium_fields(solvents, noneq_ion, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose)
+    
+    # Unpack tuple return: (G_P, grid, fields)
     G_P, _, _ = calculate_equilibrium_fields(solvents, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose)
 
     lambda_reorg = G_N - G_P
@@ -763,6 +831,7 @@ def calculate_g_curves(
     
     _validate_volume_fractions(bulk_volume_fractions)
     
+    # Calculate reference free energies (Equilibrium) - Unpack tuples
     G_R_ref, _, _ = calculate_equilibrium_fields(
         solvents, initial_ion, bulk_volume_fractions, distance,
         sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False
@@ -785,30 +854,32 @@ def calculate_g_curves(
         # Create intermediate ion with reactant geometry
         intermediate_ion_R = components.Ion(
             charge=intermediate_charge,
-            radius=initial_ion.radius_angstroms,
-            name="intermediate_R"
+            radius=initial_ion.radius_angstroms
         )
         
         # Create intermediate ion with product geometry
         intermediate_ion_P = components.Ion(
             charge=intermediate_charge,
-            radius=final_ion.radius_angstroms,
-            name="intermediate_P"
+            radius=final_ion.radius_angstroms
         )
         
         # G_R: Reactant surface (initial geometry, equilibrated to intermediate charge)
-        G_R[i] = calculate_nonequilibrium_fields(
+        # Unpack tuple from non-equilibrium calculation
+        val_R, _, _ = calculate_nonequilibrium_fields(
             solvents, intermediate_ion_R, initial_ion, bulk_volume_fractions, distance,
             sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False
-        ) - G_R_ref
+        )
+        G_R[i] = val_R - G_R_ref
         
         # G_P: Product surface (final geometry, equilibrated to intermediate charge)
-        G_P[i] = calculate_nonequilibrium_fields(
+        # Unpack tuple from non-equilibrium calculation
+        val_P, _, _ = calculate_nonequilibrium_fields(
             solvents, intermediate_ion_P, final_ion, bulk_volume_fractions, distance,
             sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False
-        ) - G_P_ref
+        )
+        G_P[i] = val_P - G_P_ref
     
-    # placeholder, I know this isn't quite right
+    # Apply overpotential shift
     delta_G_diff = overpotential
     
     min_G_R = np.min(G_R)
@@ -820,7 +891,6 @@ def calculate_g_curves(
     
     # then, shift G_P so that the difference between minima is delta_G_diff
     G_P += delta_G_diff
-
 
     if verbose:
         print(f"\nFree energy curve calculation complete")
