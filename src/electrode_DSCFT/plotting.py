@@ -68,17 +68,20 @@ def _norm_levels_ticks_from_data(
     Returns: norm, levels, ticks, vmin, vmax, is_constant
     """
     v = np.asarray(values).ravel()
+    
+    # Check if the DATA is constant, independent of the fixed_range
+    data_min, data_max = float(np.min(v)), float(np.max(v))
+    is_constant = np.isclose(data_max, data_min)
+
     if fixed_range is not None:
         vmin, vmax = fixed_range
     else:
-        vmin, vmax = float(np.min(v)), float(np.max(v))
-
-    # Detect constant field and make it plottable
-    is_constant = np.isclose(vmax, vmin)
-    if is_constant:
-        # Pad the range by a tiny epsilon so contourf has an interval
-        eps = max(1e-12, abs(vmin) * 1e-12 + 1e-12)
-        vmax = vmin + eps
+        vmin, vmax = data_min, data_max
+        # If no fixed range and data is constant, pad the range slightly 
+        # so contourf has an interval
+        if is_constant:
+            eps = max(1e-12, abs(vmin) * 1e-12 + 1e-12)
+            vmax = vmin + eps
 
     norm = colors.Normalize(vmin=vmin, vmax=vmax)
     levels = np.linspace(vmin, vmax, num_levels)
@@ -100,7 +103,6 @@ def plot_fields(
 ) -> plt.Figure:
     """
     General-purpose plotter for fields on the bispherical grid.
-
     - If `field_values` is a dict of {name: array}, plots each field side by side with a shared colorbar.
     - If `field_values` is a single array, plots a single panel.
     - `fixed_range=(vmin, vmax)` forces a specific color range (e.g., (0,1) for volume fractions).
@@ -137,11 +139,12 @@ def plot_fields(
                 all_vals, num_levels, fixed_range=None
             )
 
-        # Draw each panel. Handle constant fields robustly.
+        # Draw each panel.
+        # Handle constant fields robustly.
         mappables = []
         for ax, name in zip(axs, names):
             V = np.asarray(field_values[name]).ravel()
-            # Detect const per-field relative to the (possibly global) vmin/vmax
+            # Detect const per-field
             is_const = np.isclose(np.max(V), np.min(V))
             if is_const:
                 # `tripcolor` handles constants without the "no levels" warning.
@@ -178,6 +181,7 @@ def plot_fields(
             V, num_levels, fixed_range=fixed_range
         )
 
+        # If data is constant (even if fixed_range is not), use tripcolor
         if is_constant:
             # Avoid "No contour levels were found" by using tripcolor.
             m = ax.tripcolor(triang, V, cmap=cmap, norm=norm, shading='flat')
