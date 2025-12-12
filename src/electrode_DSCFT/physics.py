@@ -579,7 +579,10 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
             volume_fractions_grids[solvent.name].flat[idx] = vfTot[i_solvent]
     
     # Vacuum correction
-    vacCorr = ((q[0]**2)/(2 * a1)) - ((q[0]**2)/(8 * d_nd))
+    if include_image_charge:
+        vacCorr = ((q[0]**2)/(2 * a1)) - ((q[0]**2)/(4 * d_nd))
+    else:
+        vacCorr = ((q[0]**2)/(2 * a1)) - ((q[0]**2)/(8 * d_nd))
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
     # Calculate solvation free energy
@@ -713,7 +716,10 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
         dpEl.flat[idx] = resNonEq['dpEl']
 
     # Vacuum correction (using Product charge)
-    vacCorr = (qf[0]**2/(2 * a1)) - (qf[0]**2/(8 * d_nd))
+    if include_image_charge:
+        vacCorr = (qf[0]**2/(2 * a1)) - (qf[0]**2/(4 * d_nd))
+    else:
+        vacCorr = (qf[0]**2/(2 * a1)) - (qf[0]**2/(8 * d_nd))
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
     kcalbeta = constants.calculate_kcalbeta(temperature)
