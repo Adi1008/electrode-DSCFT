@@ -50,7 +50,8 @@ def _setup_axes_bounds(ax, x_range, y_range, electrode_height):
     ax.set_aspect('equal')
     ax.grid(False)
     # Electrode (gray) below z=0
-    ax.add_patch(plt.Rectangle((0, -electrode_height), 10, electrode_height, color='gray'))
+    x_upper = ax.get_xbound()[1] if x_range is None else x_range[1]
+    ax.add_patch(plt.Rectangle((0, -electrode_height), x_upper, electrode_height, color='gray'))
 
 def _triangulation_from_grid(grid: Dict[str, np.ndarray]) -> mtri.Triangulation:
     X = grid['x'].ravel()
