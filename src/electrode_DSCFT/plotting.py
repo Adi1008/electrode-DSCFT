@@ -194,8 +194,8 @@ def plot_fields(
         if colorbar_label:
             cbar.set_label(colorbar_label)
 
-        ax.set_xlabel(r'$x$ (Å)')
-        ax.set_ylabel(r'$z$ (Å)')
+        ax.set_xlabel(r'$x$ [$\mathrm{\AA}$]')
+        ax.set_ylabel(r'$z$ [$\mathrm{\AA}$]')
 
         _setup_axes_bounds(ax, x_range, y_range, electrode_height)
         _add_ions(ax, grid, show_image_charge)
