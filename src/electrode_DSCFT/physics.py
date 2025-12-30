@@ -282,6 +282,94 @@ def calculate_orientational_susceptibility(csts, volume_fractions, delPhi, EPS: 
     chi_or = np.sum(muRatPref * (1.0/dp) * term * v)
     return float(chi_or)
 
+def calculate_orientational_susceptibility_components(
+    csts,
+    volume_fractions,
+    delPhi,
+    EPS: float = 1e-12,
+    small_x: float = 1e-4,
+):
+    """
+    Return (chi_perp, chi_par) for the orientational response of Langevin dipoles.
+
+    Your existing scalar chiOr corresponds to chi_perp = P/dp where
+        P(dp) = Σ_i [ muRatPref_i * v_i * L(x_i) ] with x_i = muRat_i * dp
+        L(x) = coth(x) - 1/x.
+
+    The longitudinal component is
+        chi_par = dP/ddp.
+    """
+    v = np.asarray(volume_fractions, dtype=float)
+    muRat = np.asarray(csts["muRat"], dtype=float)
+    muRatPref = np.asarray(csts["muRatPref"], dtype=float)
+
+    dp = float(max(delPhi, EPS))
+    x = np.clip(muRat * dp, EPS, None)
+
+    # We need:
+    #   chi_perp uses L(x)/x
+    #   chi_par  uses dL/dx
+    L_over_x = np.empty_like(x)
+    dLdx = np.empty_like(x)
+
+    small = x < small_x
+    if np.any(small):
+        xs = x[small]
+        xs2 = xs * xs
+        xs4 = xs2 * xs2
+        # L(x) = x/3 - x^3/45 + 2x^5/945 + ...
+        # => L(x)/x = 1/3 - x^2/45 + 2x^4/945 + ...
+        L_over_x[small] = (1.0 / 3.0) - (xs2 / 45.0) + (2.0 * xs4 / 945.0)
+        # dL/dx = 1/3 - x^2/15 + 2x^4/189 + ...
+        dLdx[small] = (1.0 / 3.0) - (xs2 / 15.0) + (2.0 * xs4 / 189.0)
+
+    if np.any(~small):
+        xl = x[~small]
+        # L(x) = coth(x) - 1/x = 1/tanh(x) - 1/x
+        L = 1.0 / np.tanh(xl) - 1.0 / xl
+        L_over_x[~small] = L / xl
+        # d/dx coth(x) = -csch^2(x); d/dx(-1/x)=1/x^2
+        dLdx[~small] = (1.0 / (xl * xl)) - (1.0 / (np.sinh(xl) ** 2))
+
+    pref = muRatPref * muRat * v
+    chi_perp = float(np.sum(pref * L_over_x))
+    chi_par = float(np.sum(pref * dLdx))
+    return chi_perp, chi_par
+
+
+def eps_tensor_xz_from_chi(
+    Dx: float,
+    Dz: float,
+    chi_el: float,
+    chi_or_perp: float,
+    chi_or_par: float,
+    EPS: float = 1e-14,
+):
+    """
+    Build static epsilon components (x,z plane) assuming the orientational susceptibility
+    tensor is axisymmetric about the local field direction n = D/|D|:
+
+        chi_or,ij = chi_perp (δ_ij - n_i n_j) + chi_par n_i n_j
+        eps_ij = δ_ij + chi_el δ_ij + chi_or,ij
+
+    Returns (eps_xx, eps_zz, eps_xz) in the electrode basis (x parallel, z normal).
+    """
+    Dmag = float(np.hypot(Dx, Dz))
+    if Dmag > EPS:
+        nx = Dx / Dmag
+        nz = Dz / Dmag
+    else:
+        nx = 0.0
+        nz = 0.0
+
+    base = 1.0 + float(chi_el) + float(chi_or_perp)
+    delta = float(chi_or_par) - float(chi_or_perp)
+
+    eps_xx = base + delta * (nx * nx)
+    eps_zz = base + delta * (nz * nz)
+    eps_xz = delta * (nx * nz)
+    return eps_xx, eps_zz, eps_xz
+
 def del_phi_diff_pair(csts, D, ind, volume_fractions, dpGuess):
     """Calculate displacement field difference for pair"""
     screen = 1 / (1 + calculate_electronic_susceptibility(csts, volume_fractions) + calculate_orientational_susceptibility(csts, volume_fractions, dpGuess))
@@ -537,10 +625,17 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     }
     Gmat = np.zeros_like(sigma)
     dpEq = np.zeros_like(sigma)
-    epsEq = np.zeros_like(sigma)  # Static dielectric constant
-    epsOpEq = np.zeros_like(sigma) # Optical dielectric constant (New)
+    epsEq = np.zeros_like(sigma)
+    epsOpEq = np.zeros_like(sigma)
     chiOrEq = np.zeros_like(sigma)
     chiElEq = np.zeros_like(sigma)
+    chiOrParEq = np.zeros_like(sigma)   # longitudinal orientational susceptibility χ_parallel
+    epsParEq = np.zeros_like(sigma)     # ε_xx : parallel to electrode
+    epsPerpEq = np.zeros_like(sigma)    # ε_zz : perpendicular to electrode
+    epsXZEq = np.zeros_like(sigma)      # ε_xz : off-diagonal in (x,z)
+    fieldDirX = np.zeros_like(sigma)    # n_x = Dx/|D| (for plotting/quiver)
+    fieldDirZ = np.zeros_like(sigma)    # n_z = Dz/|D|
+
     
     # Sort by displacement magnitude
     Dmag_flat = Dmag.flatten()
@@ -565,6 +660,33 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
         # Static and optical dielectric constants
         epsEq.flat[idx] = 1.0 + res['chiEl'] + res['chiOr']
         epsOpEq.flat[idx] = 1.0 + res['chiEl']
+        
+        vfTot = res['volume_fractions']
+        dp_val = res['dp']
+
+        chi_perp = res['chiOr']
+
+        # Compute chi_parallel from the same local state
+        _, chi_par = calculate_orientational_susceptibility_components(csts, vfTot, dp_val)
+
+        chiOrParEq.flat[idx] = chi_par
+
+        # Local field direction from D (consistent with your current scalar constitutive assumption)
+        Dx_pt = float(Di['Dx'].flat[idx])
+        Dz_pt = float(Di['Dz'].flat[idx])
+        Dmag_pt = float(np.hypot(Dx_pt, Dz_pt))
+        if Dmag_pt > 1e-14:
+            fieldDirX.flat[idx] = Dx_pt / Dmag_pt
+            fieldDirZ.flat[idx] = Dz_pt / Dmag_pt
+        else:
+            fieldDirX.flat[idx] = 0.0
+            fieldDirZ.flat[idx] = 0.0
+
+        # Epsilon tensor components in electrode basis
+        exx, ezz, exz = eps_tensor_xz_from_chi(Dx_pt, Dz_pt, res['chiEl'], chi_perp, chi_par)
+        epsParEq.flat[idx] = exx
+        epsPerpEq.flat[idx] = ezz
+        epsXZEq.flat[idx] = exz
 
         dpEq.flat[idx] = res['dp']
         Gmat.flat[idx] = res['G_local']
@@ -574,7 +696,6 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
         dpGuess = res['dp']
         
         # Store volume fractions
-        vfTot = res['volume_fractions']
         for i_solvent, solvent in enumerate(solvents):
             volume_fractions_grids[solvent.name].flat[idx] = vfTot[i_solvent]
     
@@ -589,17 +710,22 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     kcalbeta = constants.calculate_kcalbeta(temperature)
     G_solv = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / kcalbeta
 
-    # Return fields dict with explicit Optical Constant
     fields = {
-        'volume_fractions': volume_fractions_grids, 
-        'Gmat': Gmat, 
-        'dpEq': dpEq, 
-        'epsEq': epsEq,   # Static
-        'epsOpEq': epsOpEq, # Optical (New)
-        'chiOrEq': chiOrEq, 
-        'chiElEq': chiElEq
+        'volume_fractions': volume_fractions_grids,
+        'Gmat': Gmat,
+        'dpEq': dpEq,
+        'epsEq': epsEq,
+        'epsOpEq': epsOpEq,
+        'chiOrEq': chiOrEq,
+        'chiElEq': chiElEq,
+        'chiOrParEq': chiOrParEq,  # χ_parallel
+        'epsParEq': epsParEq,      # ε_xx (parallel to electrode)
+        'epsPerpEq': epsPerpEq,    # ε_zz (perpendicular to electrode)
+        'epsXZEq': epsXZEq,        # ε_xz
+        'fieldDirX': fieldDirX,    # Dx/|D|
+        'fieldDirZ': fieldDirZ,    # Dz/|D|
     }
-    
+
     return G_solv, grid, fields
 
 def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True):
@@ -660,12 +786,18 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     
     # Initialize Field Grids
     Gmat = np.zeros_like(sigma)
-    dpEq = np.zeros_like(sigma)      # Equilibrium displacement (Reactant)
-    dpEl = np.zeros_like(sigma)      # Non-equilibrium displacement (Product)
-    epsEq = np.zeros_like(sigma)     # Static Dielectric Constant
-    epsOpEq = np.zeros_like(sigma)   # Optical Dielectric Constant
+    dpEq = np.zeros_like(sigma)
+    dpEl = np.zeros_like(sigma)
+    epsEq = np.zeros_like(sigma)
+    epsOpEq = np.zeros_like(sigma)
     chiOrEq = np.zeros_like(sigma)
     chiElEq = np.zeros_like(sigma)
+    chiOrParEq = np.zeros_like(sigma)
+    epsParEq = np.zeros_like(sigma)
+    epsPerpEq = np.zeros_like(sigma)
+    epsXZEq = np.zeros_like(sigma)
+    fieldDirX = np.zeros_like(sigma)
+    fieldDirZ = np.zeros_like(sigma)
     
     # Sort by displacement magnitude
     Dmag_flat = Dmag.flatten()
@@ -702,6 +834,24 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
         epsEq.flat[idx] = 1.0 + chiEl + chiOr
         epsOpEq.flat[idx] = 1.0 + chiEl
         
+        _, chi_par = calculate_orientational_susceptibility_components(csts, vfTot, dp_val)
+        chiOrParEq.flat[idx] = chi_par
+
+        Dx_pt = float(Di['Dx'].flat[idx])
+        Dz_pt = float(Di['Dz'].flat[idx])
+        Dmag_pt = float(np.hypot(Dx_pt, Dz_pt))
+        if Dmag_pt > 1e-14:
+            fieldDirX.flat[idx] = Dx_pt / Dmag_pt
+            fieldDirZ.flat[idx] = Dz_pt / Dmag_pt
+        else:
+            fieldDirX.flat[idx] = 0.0
+            fieldDirZ.flat[idx] = 0.0
+
+        exx, ezz, exz = eps_tensor_xz_from_chi(Dx_pt, Dz_pt, chiEl, chiOr, chi_par)
+        epsParEq.flat[idx] = exx
+        epsPerpEq.flat[idx] = ezz
+        epsXZEq.flat[idx] = exz
+        
         # Store Volume Fractions
         for i_solvent, solvent in enumerate(solvents):
             volume_fractions_grids[solvent.name].flat[idx] = vfTot[i_solvent]
@@ -729,12 +879,18 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     fields = {
         'volume_fractions': volume_fractions_grids,
         'Gmat': Gmat,
-        'dpEq': dpEq,     # Reactant state displacement
-        'dpEl': dpEl,     # Product state displacement (non-eq)
-        'epsEq': epsEq,   # Static dielectric constant (frozen)
-        'epsOpEq': epsOpEq, # Optical dielectric constant
+        'dpEq': dpEq,
+        'dpEl': dpEl,
+        'epsEq': epsEq,
+        'epsOpEq': epsOpEq,
         'chiOrEq': chiOrEq,
-        'chiElEq': chiElEq
+        'chiElEq': chiElEq,
+        'chiOrParEq': chiOrParEq,
+        'epsParEq': epsParEq,
+        'epsPerpEq': epsPerpEq,
+        'epsXZEq': epsXZEq,
+        'fieldDirX': fieldDirX,
+        'fieldDirZ': fieldDirZ,
     }
 
     return G_N, grid, fields
