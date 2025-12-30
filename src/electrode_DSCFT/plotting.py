@@ -185,9 +185,9 @@ def plot_fields(
             last_mappable = m
 
             ax.set_title(str(name))
-            ax.set_xlabel(r'$x$ (Å)')
+            ax.set_xlabel(r'$x$ [$\mathrm{\AA}$]')
             if idx == 0:
-                ax.set_ylabel(r'$z$ (Å)')
+                ax.set_ylabel(r'$z$ [$\mathrm{\AA}$]')
             else:
                 # Hide redundant y tick labels (keep ticks aligned via sharey)
                 ax.tick_params(labelleft=False)
@@ -311,19 +311,18 @@ def plot_dielectric_tensor(
     fig : matplotlib.figure.Figure
     """
     tensor_fields = {
-        r'$\varepsilon_\parallel$': fields["epsParEq"],
-        r'$\varepsilon_\perp$': fields["epsPerpEq"],
+        r'$\varepsilon_{\parallel}$': fields["epsParEq"],
+        r'$\varepsilon_{\perp}$': fields["epsPerpEq"],
     }
     
     return plot_fields(
         grid,
         tensor_fields,
-        title="Dielectric Tensor Components",
         cmap=cmap,
         num_levels=num_levels,
         x_range=x_range,
         y_range=y_range,
-        colorbar_label=colorbar_label or r'$\varepsilon$',
+        colorbar_label=colorbar_label,
         show_image_charge=show_image_charge,
     )
 
@@ -382,7 +381,7 @@ def plot_dielectric_anisotropy(
     else:
         anisotropy = fields["epsParEq"] - fields["epsPerpEq"]
     
-    fig, ax = plt.subplots(figsize=(6, 5))
+    fig, ax = plt.subplots(figsize=(5, 4))
     electrode_height = _calculate_electrode_height(grid, show_image_charge)
     triang = _triangulation_from_grid(grid)
     
@@ -403,7 +402,12 @@ def plot_dielectric_anisotropy(
         m = ax.tricontourf(triang, V, levels=levels, cmap=cmap, norm=norm)
     
     cbar = fig.colorbar(m, ax=ax)
-    cbar.set_label(r'$\varepsilon_\parallel - \varepsilon_\perp$')
+    # cbar.set_label(r'$\varepsilon_{\parallel} - \varepsilon_{\perp}$')
+    # Set symmetric ticks centered at 0, rounded to one decimal place
+    tick_max = np.round(vmax, 1)
+    ticks = np.linspace(-tick_max, tick_max, 7)
+    cbar.set_ticks(ticks)
+    cbar.set_ticklabels([f'{t:.1f}' for t in ticks])
     
     # Add field direction quiver plot
     if show_field_direction and 'fieldDirX' in fields and 'fieldDirZ' in fields:
@@ -419,9 +423,9 @@ def plot_dielectric_anisotropy(
         ax.quiver(x_sub[mask], z_sub[mask], fx[mask], fz[mask], 
                   color='black', alpha=0.5, scale=quiver_scale, width=0.003)
     
-    ax.set_xlabel(r'$x$ (Å)')
-    ax.set_ylabel(r'$z$ (Å)')
-    ax.set_title(r'Dielectric Anisotropy $\Delta\varepsilon = \varepsilon_\parallel - \varepsilon_\perp$')
+    ax.set_xlabel(r'$x$ [$\mathrm{\AA}$]')
+    ax.set_ylabel(r'$z$ [$\mathrm{\AA}$]')
+    ax.set_title(r'$\Delta\varepsilon = \varepsilon_{\parallel} - \varepsilon_{\perp}$')
     
     _setup_axes_bounds(ax, x_range, y_range, electrode_height)
     _add_ions(ax, grid, show_image_charge)
@@ -488,8 +492,8 @@ def plot_dielectric_electrode_frame(
     eps_xx = eps_par * sin2 + eps_perp * cos2  # Parallel to electrode
     
     tensor_fields = {
-        r'$\varepsilon_{zz}$ (normal)': eps_zz,
-        r'$\varepsilon_{xx}$ (parallel)': eps_xx,
+        r'$\varepsilon_{\perp}$ (normal)': eps_zz,
+        r'$\varepsilon_{\parallel}$ (parallel)': eps_xx,
     }
     
     return plot_fields(
@@ -649,8 +653,8 @@ def plot_dielectric_ellipses(
         else:
             cbar.set_label(r'Anisotropy ratio')
 
-    ax.set_xlabel(r'$x$ (Å)')
-    ax.set_ylabel(r'$z$ (Å)')
+    ax.set_xlabel(r'$x$ [$\mathrm{\AA}$]')
+    ax.set_ylabel(r'$z$ [$\mathrm{\AA}$]')
     ax.set_title(title)
 
     _setup_axes_bounds(ax, x_range, y_range, electrode_height)
