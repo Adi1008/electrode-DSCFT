@@ -9,16 +9,14 @@ This package applies the dipolar self-consistent field theory (DSCFT) framework 
 - **Solvation free energies** (ΔG<sub>solv</sub>) for ions near metallic electrodes in pure or mixed solvents
 - **Reorganization energies** (λ) for electron transfer reactions
 - **Free energy curves** (G-curves) along electron transfer reaction coordinates
-- **Electric field distributions** and **dielectric properties** at electrode-solvent interfaces
 
 Additional features include:
 
 - Pre-built library of common solvents (water, methanol, DMSO, acetonitrile, etc.) and ions (Li⁺, Fe²⁺/³⁺, etc.)
-- Support for mixed solvent systems
+- Support for mixed solvent systems that have different affinities (attractive or repulsive) for the electrode surface
 - Temperature-dependent calculations
 - Anisotropic dielectric tensor calculations
-- Comprehensive visualization tools for field distributions
-- Fast numerical solvers with automatic convergence handling
+- Comprehensive visualization tools for fields
 
 ## Installation
 
@@ -43,7 +41,7 @@ uv pip install -e .
 
 ## Quick Start
 
-### Example 1: Calculate solvation energy for Li⁺ in water
+### Example 1: Calculate solvation energy for Li⁺ in water near electrode
 
 ```python
 from electrode_DSCFT import physics, components
@@ -75,8 +73,8 @@ print(f"Solvation free energy: {G_solv:.2f} kcal/mol")
 from electrode_DSCFT import physics, components
 
 # Define initial and final states
-ionR = components.Ion("fe2")  # Fe2+ (reactant)
-ionP = components.Ion("fe3")  # Fe3+ (product)
+ionR = components.Ion("fe3")  # Fe3+ (reactant)
+ionP = components.Ion("fe2")  # Fe2+ (product)
 
 # Mixed solvent: 50% water, 50% acetonitrile
 solvents = [components.Solvent("water"), components.Solvent("mecn")]
