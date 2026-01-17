@@ -11,9 +11,7 @@ wheels/
 
 # Notebooks and images for prototyping
 .ipynb_checkpoints
-notebooks/*prototyping*.ipynb
-notebooks/*.png
-notebooks/animation
+notebooks/
 
 # Random
 .DS_Store
