@@ -401,13 +401,14 @@ def plot_dielectric_anisotropy(
     else:
         m = ax.tricontourf(triang, V, levels=levels, cmap=cmap, norm=norm)
     
-    cbar = fig.colorbar(m, ax=ax)
+    sm = ScalarMappable(norm=norm, cmap=cmap)
+    sm.set_array([])
+    cbar = fig.colorbar(sm, ax=ax)
     # cbar.set_label(r'$\varepsilon_{\parallel} - \varepsilon_{\perp}$')
-    # Set symmetric ticks centered at 0, rounded to one decimal place
-    tick_max = np.round(vmax, 1)
-    ticks = np.linspace(-tick_max, tick_max, 7)
+    ticks = np.linspace(-vmax, vmax, 7)
     cbar.set_ticks(ticks)
-    cbar.set_ticklabels([f'{t:.1f}' for t in ticks])
+    cbar.formatter = plt.matplotlib.ticker.FormatStrFormatter('%.1f')
+    cbar.update_ticks()
     
     # Add field direction quiver plot
     if show_field_direction and 'fieldDirX' in fields and 'fieldDirZ' in fields:
