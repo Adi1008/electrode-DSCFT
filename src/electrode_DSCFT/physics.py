@@ -52,7 +52,18 @@ def exp_from_logs(log_terms):
     v = np.exp(log_terms - lse)
     return v, lse
 
-def _log_num_terms_equil(csts, bulk_volume_fractions, delPhi, u, EPS: float = 1e-12):
+def _surface_betaU_at_ind(csts, grid, ind, EPS: float = 1e-30):
+    gamma_vec = csts.get("surface_gamma_kcal")
+    ell = csts.get("surface_length_A")
+    kcalbeta = csts.get("kcalbeta")
+    if gamma_vec is None or ell is None or kcalbeta is None or ell <= 0:
+        return None
+
+    z = float(np.asarray(grid["z"]).flat[ind])
+    z = max(z, 0.0)
+    return kcalbeta * np.asarray(gamma_vec, dtype=float) * np.exp(-z / ell)
+
+def _log_num_terms_equil(csts, bulk_volume_fractions, delPhi, u, betaU=None, EPS: float = 1e-12):
     """
     Build per-solvent log numerators (equilibrium path), mirroring original physics:
 
@@ -73,26 +84,29 @@ def _log_num_terms_equil(csts, bulk_volume_fractions, delPhi, u, EPS: float = 1e
     alphaFrac = np.asarray(csts['alphaVol'], dtype=float) * (delPhi**2)
     vfrac     = float(u) * np.asarray(csts['scaleV'], dtype=float)
 
-    return log_phi + log_sinhc(dpFrac, EPS=EPS) - vfrac + alphaFrac
+    L = log_phi + log_sinhc(dpFrac, EPS=EPS) - vfrac + alphaFrac
+    if betaU is not None:
+        L = L - betaU
+    return L
 
-def volume_fraction_constraint(u, csts, bulk_volume_fractions, delPhi):
+def volume_fraction_constraint(u, csts, bulk_volume_fractions, delPhi, betaU=None):
     """
     Root function in u for the constraint sum_i v_i(u) = 1.
     We solve: logsumexp(L(u)) = 0, where L(u) are the per-solvent log numerators.
     """
-    L = _log_num_terms_equil(csts, bulk_volume_fractions, delPhi, u)
+    L = _log_num_terms_equil(csts, bulk_volume_fractions, delPhi, u, betaU=betaU)
     return logsumexp(L)  # target is 0 (since log(1) = 0)
 
-def calculate_volume_fractions_from_u(u, csts, bulk_volume_fractions, delPhi):
+def calculate_volume_fractions_from_u(u, csts, bulk_volume_fractions, delPhi, betaU=None):
     """
     Given u, return solvent volume fractions v(u) (sum to 1, each in (0,1)).
     """
-    L = _log_num_terms_equil(csts, bulk_volume_fractions, delPhi, u)
+    L = _log_num_terms_equil(csts, bulk_volume_fractions, delPhi, u, betaU=betaU)
     v, _ = exp_from_logs(L)
     v = np.clip(v, 1e-15, 1 - 1e-15)
     return v / v.sum()
 
-def solve_u_equil(csts, bulk_volume_fractions, delPhi, u_left: float = -80.0, u_right: float = 80.0):
+def solve_u_equil(csts, bulk_volume_fractions, delPhi, betaU=None, u_left: float = -80.0, u_right: float = 80.0):
     """
     Robustly solve for u such that sum_i v_i(u) = 1 via logsumexp(L(u)) = 0.
     If a valid sign-changing bracket cannot be found, we:
@@ -105,7 +119,7 @@ def solve_u_equil(csts, bulk_volume_fractions, delPhi, u_left: float = -80.0, u_
 
     def g(u):
         # target: g(u) = logsumexp(L(u)) = 0  (i.e., sum of numerators == 1)
-        return volume_fraction_constraint(u, csts, bulk_volume_fractions, delPhi)
+        return volume_fraction_constraint(u, csts, bulk_volume_fractions, delPhi, betaU=betaU)
 
     # 1) Try to bracket by expansion
     try:
@@ -129,7 +143,7 @@ def solve_u_equil(csts, bulk_volume_fractions, delPhi, u_left: float = -80.0, u_
     if np.isfinite(GL) and np.isfinite(GR) and GL * GR < 0:
         try:
             u_star = brentq(g, u_left, u_right, xtol=1e-12, rtol=1e-10, maxiter=200)
-            v = calculate_volume_fractions_from_u(u_star, csts, bulk_volume_fractions, delPhi)
+            v = calculate_volume_fractions_from_u(u_star, csts, bulk_volume_fractions, delPhi, betaU=betaU)
             return float(u_star), v
         except Exception:
             pass  # fall through to scan/minimizer fallback
@@ -153,7 +167,7 @@ def solve_u_equil(csts, bulk_volume_fractions, delPhi, u_left: float = -80.0, u_
                 a, b = float(grid[i]), float(grid[i+1])
                 try:
                     u_star = brentq(g, a, b, xtol=1e-12, rtol=1e-10, maxiter=200)
-                    v = calculate_volume_fractions_from_u(u_star, csts, bulk_volume_fractions, delPhi)
+                    v = calculate_volume_fractions_from_u(u_star, csts, bulk_volume_fractions, delPhi, betaU=betaU)
                     return float(u_star), v
                 except Exception:
                     # keep searching
@@ -162,7 +176,7 @@ def solve_u_equil(csts, bulk_volume_fractions, delPhi, u_left: float = -80.0, u_
         if np.any(ok):
             idx = np.argmin(np.abs(vals[ok]))
             u_star = float(grid[ok][idx])
-            v = calculate_volume_fractions_from_u(u_star, csts, bulk_volume_fractions, delPhi)
+            v = calculate_volume_fractions_from_u(u_star, csts, bulk_volume_fractions, delPhi, betaU=betaU)
             return u_star, v
     except Exception:
         pass
@@ -181,10 +195,10 @@ def solve_u_equil(csts, bulk_volume_fractions, delPhi, u_left: float = -80.0, u_
         u_star = 0.0
 
     # This v is still normalized by construction; physics may be slightly off at this point but will not crash.
-    v = calculate_volume_fractions_from_u(u_star, csts, bulk_volume_fractions, delPhi)
+    v = calculate_volume_fractions_from_u(u_star, csts, bulk_volume_fractions, delPhi, betaU=betaU)
     return float(u_star), v
 
-def _log_num_terms_noneq(csts, bulk_volume_fractions, delPhiOr, delPhiEl, u_or_us, EPS: float = 1e-12):
+def _log_num_terms_noneq(csts, bulk_volume_fractions, delPhiOr, delPhiEl, u_or_us, betaU=None, EPS: float = 1e-12):
     """
     Non-equilibrium log numerators (separate orientational/electronic fields):
 
@@ -208,14 +222,17 @@ def _log_num_terms_noneq(csts, bulk_volume_fractions, delPhiOr, delPhiEl, u_or_u
     else:
         vfrac = np.asarray(u_or_us, dtype=float)
 
-    return log_phi + log_sinhc(dpFrac, EPS=EPS) - vfrac + alphaFrac
+    L = log_phi + log_sinhc(dpFrac, EPS=EPS) - vfrac + alphaFrac
+    if betaU is not None:
+        L = L - betaU
+    return L
 
-def calculate_volume_fractions_from_u_non_eq(u_or_us, csts, bulk_volume_fractions, delPhiOr, delPhiEl):
+def calculate_volume_fractions_from_u_non_eq(u_or_us, csts, bulk_volume_fractions, delPhiOr, delPhiEl, betaU=None):
     """
     Non-equilibrium volume fractions using the same (log-domain) structure as equilibrium,
     just with separate delPhiOr and delPhiEl in the appropriate places.
     """
-    L = _log_num_terms_noneq(csts, bulk_volume_fractions, delPhiOr, delPhiEl, u_or_us)
+    L = _log_num_terms_noneq(csts, bulk_volume_fractions, delPhiOr, delPhiEl, u_or_us, betaU=betaU)
     v, _ = exp_from_logs(L)
     v = np.clip(v, 1e-15, 1 - 1e-15)
     return v / v.sum()
@@ -419,9 +436,11 @@ def calculate_equilibrium_fields_at_point(
     else:
         phi_bulk = phi_bulk / phi_bulk.sum()
 
+    betaU = _surface_betaU_at_ind(csts, grid, ind, EPS=EPS)
+
     # 1) u and v at dpGuess
     try:
-        u1, v1 = solve_u_equil(csts, bulk_volume_fractions, dpGuess)
+        u1, v1 = solve_u_equil(csts, bulk_volume_fractions, dpGuess, betaU=betaU)
     except Exception:
         u1, v1 = 0.0, phi_bulk
 
@@ -436,7 +455,7 @@ def calculate_equilibrium_fields_at_point(
 
     # 3) final u, v at dpOut
     try:
-        u_star, v_final = solve_u_equil(csts, bulk_volume_fractions, dpOut)
+        u_star, v_final = solve_u_equil(csts, bulk_volume_fractions, dpOut, betaU=betaU)
     except Exception:
         u_star, v_final = u1, v1
 
@@ -554,6 +573,20 @@ def _make_solvent_arrays(solvents):
     muBar = np.array([s.dipole_moment_si   for s in solvents])
     return alpha, v, muBar
 
+def _resolve_surface_length(solvents, surface_length):
+    if surface_length is not None:
+        return float(surface_length)
+
+    solvent_lengths = [s.surface_length_A for s in solvents if s.surface_length_A is not None]
+    if not solvent_lengths:
+        return None
+
+    ref = float(solvent_lengths[0])
+    for length in solvent_lengths[1:]:
+        if not np.isclose(ref, float(length), rtol=0.0, atol=0.0):
+            raise ValueError("All solvent surface_length_A values must match when provided.")
+    return ref
+
 def _calculate_displacement_fields(q_pair, grid):
     Dx = q_pair[0]/grid['r1_nd']**2 * grid['cos1'] + q_pair[1]/grid['r2_nd']**2 * grid['cos2']
     Dz = q_pair[0]/grid['r1_nd']**2 * grid['sin1'] + q_pair[1]/grid['r2_nd']**2 * grid['sin2']
@@ -579,7 +612,7 @@ def _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde, temperature: f
     }
     return csts
 
-def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True):
+def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True, surface_length=None):
     """Calculate equilibrium fields for ion pair"""
 
     _validate_volume_fractions(bulk_volume_fractions)
@@ -591,6 +624,10 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     alpha, v, muBar = _make_solvent_arrays(solvents)
     bulk_volume_fractions = np.array(bulk_volume_fractions)
     v_tilde = np.sum(bulk_volume_fractions * v)
+    gamma_vec = np.array([s.surface_gamma_kcal for s in solvents], dtype=float)
+    ell = _resolve_surface_length(solvents, surface_length)
+    if ell is None and np.any(gamma_vec != 0.0):
+        raise ValueError("Surface field requested via surface_gamma, but no surface_length was provided.")
 
     # Get ion properties
     q = np.array([ion.charge for ion in ions])
@@ -605,6 +642,9 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     
     # Constants structure
     csts = _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde, temperature)
+    csts["kcalbeta"] = float(constants.calculate_kcalbeta(temperature))
+    csts["surface_gamma_kcal"] = gamma_vec
+    csts["surface_length_A"] = ell
     
     # Build grid
     sigma = grid['sigma']
@@ -707,7 +747,7 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
     # Calculate solvation free energy
-    kcalbeta = constants.calculate_kcalbeta(temperature)
+    kcalbeta = csts["kcalbeta"]
     G_solv = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / kcalbeta
 
     fields = {
@@ -728,7 +768,7 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
 
     return G_solv, grid, fields
 
-def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True):
+def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True, surface_length=None):
     """Calculate nonequilibrium fields for ion pair"""
                 
     _validate_volume_fractions(bulk_volume_fractions)
@@ -742,6 +782,10 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     alpha, v, muBar = _make_solvent_arrays(solvents)
     bulk_volume_fractions = np.array(bulk_volume_fractions)
     v_tilde = np.sum(bulk_volume_fractions * v)
+    gamma_vec = np.array([s.surface_gamma_kcal for s in solvents], dtype=float)
+    ell = _resolve_surface_length(solvents, surface_length)
+    if ell is None and np.any(gamma_vec != 0.0):
+        raise ValueError("Surface field requested via surface_gamma, but no surface_length was provided.")
 
     # Get ion properties
     q = np.array([ion.charge for ion in ionsR])
@@ -756,6 +800,9 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
     
     # Constants structure
     csts = _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde, temperature)
+    csts["kcalbeta"] = float(constants.calculate_kcalbeta(temperature))
+    csts["surface_gamma_kcal"] = gamma_vec
+    csts["surface_length_A"] = ell
     
     # Build grid
     sigma = grid['sigma']
@@ -872,7 +919,7 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
         vacCorr = (qf[0]**2/(2 * a1)) - (qf[0]**2/(8 * d_nd))
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
-    kcalbeta = constants.calculate_kcalbeta(temperature)
+    kcalbeta = csts["kcalbeta"]
     G_N = (trapezoid(trapezoid(Gmat, axis=0), axis=0) * grid['eta_gap'] * grid['mu_gap'] - vacCorrDim) / kcalbeta
 
     # Pack fields into dictionary
@@ -895,7 +942,7 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
 
     return G_N, grid, fields
 
-def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True):
+def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True, surface_length=None):
     """Calculate reorganization energy for charge transfer"""
     
     _validate_volume_fractions(bulk_volume_fractions)
@@ -903,10 +950,10 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
     noneq_ion = components.Ion(charge=ionR.charge, radius=ionP.radius_angstroms, name="noneq_ion")
 
     # Unpack tuple return: (G_N, grid, fields)
-    G_N, _, _ = calculate_nonequilibrium_fields(solvents, noneq_ion, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose)
+    G_N, _, _ = calculate_nonequilibrium_fields(solvents, noneq_ion, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose, surface_length=surface_length)
     
     # Unpack tuple return: (G_P, grid, fields)
-    G_P, _, _ = calculate_equilibrium_fields(solvents, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose)
+    G_P, _, _ = calculate_equilibrium_fields(solvents, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose, surface_length=surface_length)
 
     lambda_reorg = G_N - G_P
     if verbose:
@@ -929,7 +976,8 @@ def calculate_g_curves(
     include_image_charge=True,
     temperature: float = DEFAULT_TEMP,
     verbose=True,
-    overpotential=0.0
+    overpotential=0.0,
+    surface_length=None
 ):
     """
     Calculate free energy curves for reactant and product states along charge transfer reaction coordinate.
@@ -996,12 +1044,12 @@ def calculate_g_curves(
     # Calculate reference free energies (Equilibrium) - Unpack tuples
     G_R_ref, _, _ = calculate_equilibrium_fields(
         solvents, initial_ion, bulk_volume_fractions, distance,
-        sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False
+        sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False, surface_length=surface_length
     )
     
     G_P_ref, _, _ = calculate_equilibrium_fields(
         solvents, final_ion, bulk_volume_fractions, distance,
-        sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False
+        sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False, surface_length=surface_length
     )
     
     # Initialize reaction coordinate and free energy arrays
@@ -1029,7 +1077,7 @@ def calculate_g_curves(
         # Unpack tuple from non-equilibrium calculation
         val_R, _, _ = calculate_nonequilibrium_fields(
             solvents, intermediate_ion_R, initial_ion, bulk_volume_fractions, distance,
-            sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False
+            sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False, surface_length=surface_length
         )
         G_R[i] = val_R - G_R_ref
         
@@ -1037,7 +1085,7 @@ def calculate_g_curves(
         # Unpack tuple from non-equilibrium calculation
         val_P, _, _ = calculate_nonequilibrium_fields(
             solvents, intermediate_ion_P, final_ion, bulk_volume_fractions, distance,
-            sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False
+            sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False, surface_length=surface_length
         )
         G_P[i] = val_P - G_P_ref
     

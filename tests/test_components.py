@@ -76,6 +76,18 @@ class TestSolvent:
         assert solvent.molecular_volume_A3 == 50.0
         assert solvent.polarizability_A3 == 3.0
 
+    def test_solvent_surface_defaults(self):
+        """Test default surface-field parameters"""
+        solvent = Solvent(id="water")
+        assert solvent.surface_gamma_kcal == 0.0
+        assert solvent.surface_length_A is None
+
+    def test_solvent_surface_custom_values(self):
+        """Test custom surface-field parameters"""
+        solvent = Solvent("water", surface_gamma=-0.5, surface_length=3.0)
+        assert solvent.surface_gamma_kcal == -0.5
+        assert solvent.surface_length_A == 3.0
+
     def test_solvent_dipole_moment_si_conversion(self):
         """Test conversion of dipole moment to SI units"""
         solvent = Solvent(id="water")

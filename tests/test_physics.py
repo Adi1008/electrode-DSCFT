@@ -23,6 +23,15 @@ def test_volume_fractions_sum_to_one():
     with pytest.raises(ValueError, match="Volume fractions must sum to 1."):
         physics.calculate_equilibrium_fields(solvents, ion, volume_fractions, d)
 
+def test_surface_gamma_requires_length():
+    """Surface field requires a decay length when any gamma is set."""
+    ion = components.Ion("li1")
+    solvents = [components.Solvent("water", surface_gamma=-0.5)]
+    with pytest.raises(ValueError, match="surface_length"):
+        physics.calculate_equilibrium_fields(
+            solvents, ion, [1.0], 3.0, sigma_points=10, tau_points=10, include_image_charge=False, verbose=False
+        )
+
 @pytest.mark.parametrize("ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, include_image_charge, expected",
                          [
                              ('li1', ['meoh'], [1.0], 3, 60, 100, False, -104.30664974622975),

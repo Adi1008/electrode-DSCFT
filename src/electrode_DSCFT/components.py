@@ -57,6 +57,8 @@ class Solvent:
     """Solvent with library lookup or custom properties"""
     
     def __init__(self, id: Optional[str] = None, **kwargs):
+        surface_gamma = kwargs.get("surface_gamma", 0.0)
+        surface_length = kwargs.get("surface_length", None)
         if id:
             # Load from library
             if id.lower() not in SOLVENT_DATA:
@@ -74,6 +76,9 @@ class Solvent:
             self._molecular_volume = kwargs["molecular_volume"]
             self._polarizability = kwargs["polarizability"]
             self._dielectric_constant = kwargs.get("dielectric_constant")
+
+        self._surface_gamma_kcal = float(surface_gamma)
+        self._surface_length_A = float(surface_length) if surface_length is not None else None
 
     @property
     def name(self):
@@ -109,6 +114,16 @@ class Solvent:
     def polarizability_si(self):
         """Polarizability in F*m^2"""
         return self._polarizability * 1e-39 / 8.988
+
+    @property
+    def surface_gamma_kcal(self) -> float:
+        """Short-range surface-field strength in kcal/mol."""
+        return self._surface_gamma_kcal
+
+    @property
+    def surface_length_A(self) -> Optional[float]:
+        """Surface-field decay length in Angstroms."""
+        return self._surface_length_A
 
     def __repr__(self):
         return (f"Solvent(name='{self.name}', dipole_moment={self.dipole_moment_D} D, "
