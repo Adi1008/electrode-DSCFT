@@ -39,27 +39,72 @@ def _add_ions(ax, grid: Dict[str, np.ndarray], show_image_charge: bool):
         )
         ax.add_artist(ion2)
 
-def _setup_axes_bounds(ax, x_range, y_range, electrode_height):
+def _resolve_bounds(
+    x_range: Optional[Tuple[float, float]],
+    y_range: Optional[Tuple[float, float]],
+    electrode_height: float,
+    full: bool,
+) -> Tuple[float, float, float, float]:
     if x_range:
-        ax.set_xbound(*x_range)
+        x_lower, x_upper = x_range
     else:
-        ax.set_xbound(0, 6)
+        x_lower, x_upper = (-6, 6) if full else (0, 6)
 
     if y_range:
-        ax.set_ybound(*y_range)
+        y_lower, y_upper = y_range
     else:
-        ax.set_ybound(-electrode_height, 10)
+        y_lower, y_upper = (-electrode_height, 10)
+
+    return x_lower, x_upper, y_lower, y_upper
+
+def _setup_axes_bounds(ax, x_range, y_range, electrode_height, full: bool = False):
+    x_lower, x_upper, y_lower, y_upper = _resolve_bounds(
+        x_range, y_range, electrode_height, full
+    )
+    ax.set_xbound(x_lower, x_upper)
+    ax.set_ybound(y_lower, y_upper)
 
     ax.set_aspect('equal')
     ax.grid(False)
     # Electrode (gray) below z=0
-    x_upper = ax.get_xbound()[1] if x_range is None else x_range[1]
-    ax.add_patch(plt.Rectangle((0, -electrode_height), x_upper, electrode_height, color='gray'))
+    ax.add_patch(
+        plt.Rectangle(
+            (x_lower, -electrode_height),
+            x_upper - x_lower,
+            electrode_height,
+            color='gray',
+        )
+    )
 
 def _triangulation_from_grid(grid: Dict[str, np.ndarray]) -> mtri.Triangulation:
     X = grid['x'].ravel()
     Z = grid['z'].ravel()
     return mtri.Triangulation(X, Z)
+
+def _full_triangulation_from_grid(grid: Dict[str, np.ndarray]) -> Tuple[mtri.Triangulation, np.ndarray]:
+    X = grid['x'].ravel()
+    Z = grid['z'].ravel()
+    mirror_mask = X > 0
+    X_full = np.concatenate([X, -X[mirror_mask]])
+    Z_full = np.concatenate([Z, Z[mirror_mask]])
+    return mtri.Triangulation(X_full, Z_full), mirror_mask
+
+def _mirror_values(values: ArrayLike, mirror_mask: np.ndarray, *, flip_sign: bool = False) -> np.ndarray:
+    V = np.asarray(values).ravel()
+    mirrored = -V[mirror_mask] if flip_sign else V[mirror_mask]
+    return np.concatenate([V, mirrored])
+
+def _should_flip_sign_for_key(name: Optional[str]) -> bool:
+    if name is None:
+        return False
+    label = str(name).lower()
+    if "fielddirx" in label or "dirx" in label:
+        return True
+    if "_x" in label or r"\_x" in label:
+        return True
+    if label.endswith("x") and label[:1] in {"d", "e", "j", "v", "u", "n", "m"}:
+        return True
+    return False
 
 def _norm_levels_ticks_from_data(
     values: ArrayLike,
@@ -103,6 +148,7 @@ def plot_fields(
     y_range: Optional[Tuple[float, float]] = None,
     colorbar_label: Optional[str] = None,
     show_image_charge: bool = False,
+    full: bool = False,
     fixed_range: Optional[Tuple[float, float]] = None,
     panel_wspace: float = 0.20,
     cbar_width_ratio: float = 0.08,
@@ -118,9 +164,12 @@ def plot_fields(
     - If `field_values` is a single array, plots a single panel.
 
     - `fixed_range=(vmin, vmax)` forces a specific color range (e.g., (0,1) for volume fractions).
+    - `full=True` mirrors the grid across x=0 for a full view without recomputation.
 
     Parameters (new)
     ----------------
+    full : bool
+        If True, mirror the right-half grid to x<0 and plot the full view.
     panel_wspace : float
         GridSpec wspace (same between all adjacent columns).
     cbar_width_ratio : float
@@ -131,16 +180,48 @@ def plot_fields(
     rc('text', usetex=True)
 
     electrode_height = _calculate_electrode_height(grid, show_image_charge)
-    triang = _triangulation_from_grid(grid)
+    x_lower, x_upper, y_lower, y_upper = _resolve_bounds(
+        x_range, y_range, electrode_height, full
+    )
+    x_span = abs(x_upper - x_lower)
+    y_span = abs(y_upper - y_lower)
+    data_ratio = x_span / y_span if y_span > 0 else 1.0
+
+    if full:
+        triang, mirror_mask = _full_triangulation_from_grid(grid)
+    else:
+        triang = _triangulation_from_grid(grid)
+        mirror_mask = None
 
     # ---------- MULTI-FIELD ----------
     if isinstance(field_values, dict):
         names = list(field_values.keys())
         n = len(names)
+        mirrored_values = {}
 
         # Build a figure with an explicit "colorbar column" so the colorbar height
         # exactly matches the axes height.
-        fig = plt.figure(figsize=(max(2.4 * n, 3.0), 4), constrained_layout=False)
+        fig_height = 4.0
+        fig_width_base = max(2.4 * n, 3.0)
+
+        ncols = n + 1
+        gaps = ncols - 1
+        ratio_sum = n + float(cbar_width_ratio)
+        gap_target = float(panel_wspace) * fig_width_base / (ncols + float(panel_wspace) * gaps)
+
+        if full:
+            required_width = fig_height * data_ratio * ratio_sum + gap_target * gaps
+            fig_width = max(fig_width_base, required_width)
+            denom = fig_width - gap_target * gaps
+            if denom > 0:
+                panel_wspace_use = gap_target * ncols / denom
+            else:
+                panel_wspace_use = float(panel_wspace)
+        else:
+            fig_width = fig_width_base
+            panel_wspace_use = float(panel_wspace)
+
+        fig = plt.figure(figsize=(fig_width, fig_height), constrained_layout=False)
 
         # IMPORTANT: Use shared y (sharey) AND hide redundant y tick labels,
         # so internal spacing looks consistent and clean.
@@ -148,7 +229,7 @@ def plot_fields(
             1, n + 1,
             figure=fig,
             width_ratios=[1.0] * n + [float(cbar_width_ratio)],
-            wspace=float(panel_wspace),
+            wspace=panel_wspace_use,
         )
 
         # First axis created normally; all others share its y-axis
@@ -166,7 +247,13 @@ def plot_fields(
             levels = np.linspace(vmin, vmax, num_levels)
             ticks = np.linspace(vmin, vmax, 6)
         else:
-            all_vals = np.concatenate([np.asarray(field_values[k]).ravel() for k in names])
+            if full:
+                for name in names:
+                    flip_sign = _should_flip_sign_for_key(name)
+                    mirrored_values[name] = _mirror_values(field_values[name], mirror_mask, flip_sign=flip_sign)
+                all_vals = np.concatenate([mirrored_values[name] for name in names])
+            else:
+                all_vals = np.concatenate([np.asarray(field_values[k]).ravel() for k in names])
             norm, levels, ticks, vmin, vmax, _ = _norm_levels_ticks_from_data(
                 all_vals, num_levels, fixed_range=None
             )
@@ -174,7 +261,15 @@ def plot_fields(
         # Draw each panel.
         last_mappable = None
         for idx, (ax, name) in enumerate(zip(axs, names)):
-            V = np.asarray(field_values[name]).ravel()
+            if full:
+                if name not in mirrored_values:
+                    flip_sign = _should_flip_sign_for_key(name)
+                    mirrored_values[name] = _mirror_values(
+                        field_values[name], mirror_mask, flip_sign=flip_sign
+                    )
+                V = mirrored_values[name]
+            else:
+                V = np.asarray(field_values[name]).ravel()
             is_const = np.isclose(np.max(V), np.min(V))
 
             if is_const:
@@ -192,7 +287,7 @@ def plot_fields(
                 # Hide redundant y tick labels (keep ticks aligned via sharey)
                 ax.tick_params(labelleft=False)
 
-            _setup_axes_bounds(ax, x_range, y_range, electrode_height)
+            _setup_axes_bounds(ax, x_range, y_range, electrode_height, full=full)
             _add_ions(ax, grid, show_image_charge)
 
         # Shared colorbar, thicker controllable via cbar_width_ratio
@@ -217,7 +312,11 @@ def plot_fields(
     # ---------- SINGLE-FIELD ----------
     else:
         fig, ax = plt.subplots(figsize=(5, 4))
-        V = np.asarray(field_values).ravel()
+        if full:
+            flip_sign = _should_flip_sign_for_key(title) or _should_flip_sign_for_key(colorbar_label)
+            V = _mirror_values(field_values, mirror_mask, flip_sign=flip_sign)
+        else:
+            V = np.asarray(field_values).ravel()
         norm, levels, ticks, vmin, vmax, is_constant = _norm_levels_ticks_from_data(
             V, num_levels, fixed_range=fixed_range
         )
@@ -235,7 +334,7 @@ def plot_fields(
         ax.set_xlabel(r'$x$ [$\mathrm{\AA}$]')
         ax.set_ylabel(r'$z$ [$\mathrm{\AA}$]')
 
-        _setup_axes_bounds(ax, x_range, y_range, electrode_height)
+        _setup_axes_bounds(ax, x_range, y_range, electrode_height, full=full)
         _add_ions(ax, grid, show_image_charge)
 
         if title:
@@ -254,10 +353,12 @@ def plot_volume_fractions(
     y_range: Optional[Tuple[float, float]] = None,
     colorbar_label: Optional[str] = None,
     show_image_charge: bool = False,
+    full: bool = False,
 ) -> plt.Figure:
     """
     Thin wrapper specialized for volume fractions ∈ [0,1].
     Ensures a shared fixed color range (0,1) and robust behavior for constant fields.
+    Set full=True to mirror the right-half grid to x<0 for a full view.
     """
     return plot_fields(
         grid,
@@ -269,6 +370,7 @@ def plot_volume_fractions(
         y_range=y_range,
         colorbar_label=colorbar_label,
         show_image_charge=show_image_charge,
+        full=full,
         fixed_range=(0.0, 1.0),
     )
 
@@ -282,6 +384,7 @@ def plot_dielectric_tensor(
     y_range: Optional[Tuple[float, float]] = None,
     show_image_charge: bool = False,
     colorbar_label: Optional[str] = None,
+    full: bool = False,
 ) -> plt.Figure:
     """
     Plot parallel and perpendicular dielectric constant components side by side.
@@ -305,6 +408,8 @@ def plot_dielectric_tensor(
         Whether to show the image charge below the electrode
     colorbar_label : str, optional
         Label for the colorbar
+    full : bool
+        If True, mirror the right-half grid to x<0 and plot the full view.
         
     Returns
     -------
@@ -324,6 +429,7 @@ def plot_dielectric_tensor(
         y_range=y_range,
         colorbar_label=colorbar_label,
         show_image_charge=show_image_charge,
+        full=full,
     )
 
 
@@ -445,6 +551,7 @@ def plot_dielectric_electrode_frame(
     y_range: Optional[Tuple[float, float]] = None,
     show_image_charge: bool = False,
     colorbar_label: Optional[str] = None,
+    full: bool = False,
 ) -> plt.Figure:
     """
     Plot dielectric tensor components in the electrode reference frame.
@@ -473,6 +580,8 @@ def plot_dielectric_electrode_frame(
         Whether to show the image charge
     colorbar_label : str, optional
         Label for the colorbar
+    full : bool
+        If True, mirror the right-half grid to x<0 and plot the full view.
         
     Returns
     -------
@@ -507,6 +616,7 @@ def plot_dielectric_electrode_frame(
         y_range=y_range,
         colorbar_label=colorbar_label or r'$\varepsilon$',
         show_image_charge=show_image_charge,
+        full=full,
     )
 
 
@@ -673,6 +783,7 @@ def plot_susceptibility_tensor(
     x_range: Optional[Tuple[float, float]] = None,
     y_range: Optional[Tuple[float, float]] = None,
     show_image_charge: bool = False,
+    full: bool = False,
 ) -> plt.Figure:
     """
     Plot orientational susceptibility tensor components (χ^or_∥ and χ^or_⊥).
@@ -694,6 +805,8 @@ def plot_susceptibility_tensor(
         Axis limits
     show_image_charge : bool
         Whether to show the image charge
+    full : bool
+        If True, mirror the right-half grid to x<0 and plot the full view.
         
     Returns
     -------
@@ -714,4 +827,5 @@ def plot_susceptibility_tensor(
         y_range=y_range,
         colorbar_label=r'$\chi^{\mathrm{or}}$',
         show_image_charge=show_image_charge,
+        full=full,
     )
