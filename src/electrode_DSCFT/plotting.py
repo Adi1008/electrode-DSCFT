@@ -18,9 +18,41 @@ def _calculate_electrode_height(grid: Dict[str, np.ndarray], show_image_charge: 
         return abs(2 * grid['ion2_center_z'])
     return 2.0
 
-def _add_ions(ax, grid: Dict[str, np.ndarray], show_image_charge: bool):
+def _transform_coords(
+    x: ArrayLike,
+    z: ArrayLike,
+    electrode_position: str,
+) -> Tuple[np.ndarray, np.ndarray]:
+    x = np.asarray(x, dtype=float)
+    z = np.asarray(z, dtype=float)
+    electrode_position = str(electrode_position).lower()
+    if electrode_position == "bottom":
+        return x, z
+    if electrode_position == "top":
+        return -x, -z
+    if electrode_position == "left":
+        return z, -x
+    if electrode_position == "right":
+        return -z, x
+    raise ValueError(
+        "electrode_position must be one of: 'bottom', 'top', 'left', 'right'"
+    )
+
+def _axis_labels(electrode_position: str) -> Tuple[str, str]:
+    electrode_position = str(electrode_position).lower()
+    if electrode_position in {"left", "right"}:
+        return (r'$z$ [$\mathrm{\AA}$]', r'$x$ [$\mathrm{\AA}$]')
+    return (r'$x$ [$\mathrm{\AA}$]', r'$z$ [$\mathrm{\AA}$]')
+
+def _add_ions(
+    ax,
+    grid: Dict[str, np.ndarray],
+    show_image_charge: bool,
+    electrode_position: str = "bottom",
+):
+    ion1_x, ion1_z = _transform_coords(0.0, grid['ion1_center_z'], electrode_position)
     ion1 = plt.Circle(
-        (0, grid['ion1_center_z']),
+        (float(ion1_x), float(ion1_z)),
         grid['ion1_radius'] * 1e10,
         facecolor='lightgray',
         edgecolor='black',
@@ -29,8 +61,9 @@ def _add_ions(ax, grid: Dict[str, np.ndarray], show_image_charge: bool):
     ax.add_artist(ion1)
 
     if grid.get('ion2_charge', 0) != 0 and show_image_charge:
+        ion2_x, ion2_z = _transform_coords(0.0, grid['ion2_center_z'], electrode_position)
         ion2 = plt.Circle(
-            (0, grid['ion2_center_z']),
+            (float(ion2_x), float(ion2_z)),
             grid['ion2_radius'] * 1e10,
             facecolor='dimgray',
             edgecolor='white',
@@ -39,7 +72,7 @@ def _add_ions(ax, grid: Dict[str, np.ndarray], show_image_charge: bool):
         )
         ax.add_artist(ion2)
 
-def _resolve_bounds(
+def _resolve_physical_bounds(
     x_range: Optional[Tuple[float, float]],
     y_range: Optional[Tuple[float, float]],
     electrode_height: float,
@@ -57,37 +90,70 @@ def _resolve_bounds(
 
     return x_lower, x_upper, y_lower, y_upper
 
-def _setup_axes_bounds(ax, x_range, y_range, electrode_height, full: bool = False):
-    x_lower, x_upper, y_lower, y_upper = _resolve_bounds(
+def _transform_bounds(
+    x_lower: float,
+    x_upper: float,
+    z_lower: float,
+    z_upper: float,
+    electrode_position: str,
+) -> Tuple[float, float, float, float]:
+    xs = np.array([x_lower, x_lower, x_upper, x_upper], dtype=float)
+    zs = np.array([z_lower, z_upper, z_lower, z_upper], dtype=float)
+    xt, zt = _transform_coords(xs, zs, electrode_position)
+    return float(np.min(xt)), float(np.max(xt)), float(np.min(zt)), float(np.max(zt))
+
+def _setup_axes_bounds(
+    ax,
+    x_range,
+    y_range,
+    electrode_height,
+    full: bool = False,
+    electrode_position: str = "bottom",
+):
+    x_lower, x_upper, z_lower, z_upper = _resolve_physical_bounds(
         x_range, y_range, electrode_height, full
     )
-    ax.set_xbound(x_lower, x_upper)
-    ax.set_ybound(y_lower, y_upper)
+    plot_x_lower, plot_x_upper, plot_z_lower, plot_z_upper = _transform_bounds(
+        x_lower, x_upper, z_lower, z_upper, electrode_position
+    )
+    ax.set_xbound(plot_x_lower, plot_x_upper)
+    ax.set_ybound(plot_z_lower, plot_z_upper)
 
     ax.set_aspect('equal')
     ax.grid(False)
     # Electrode (gray) below z=0
+    e_x_lower, e_x_upper, e_z_lower, e_z_upper = _transform_bounds(
+        x_lower, x_upper, -electrode_height, 0.0, electrode_position
+    )
     ax.add_patch(
         plt.Rectangle(
-            (x_lower, -electrode_height),
-            x_upper - x_lower,
-            electrode_height,
+            (e_x_lower, e_z_lower),
+            e_x_upper - e_x_lower,
+            e_z_upper - e_z_lower,
             color='gray',
         )
     )
 
-def _triangulation_from_grid(grid: Dict[str, np.ndarray]) -> mtri.Triangulation:
+def _triangulation_from_grid(
+    grid: Dict[str, np.ndarray],
+    electrode_position: str = "bottom",
+) -> mtri.Triangulation:
     X = grid['x'].ravel()
     Z = grid['z'].ravel()
-    return mtri.Triangulation(X, Z)
+    Xt, Zt = _transform_coords(X, Z, electrode_position)
+    return mtri.Triangulation(Xt, Zt)
 
-def _full_triangulation_from_grid(grid: Dict[str, np.ndarray]) -> Tuple[mtri.Triangulation, np.ndarray]:
+def _full_triangulation_from_grid(
+    grid: Dict[str, np.ndarray],
+    electrode_position: str = "bottom",
+) -> Tuple[mtri.Triangulation, np.ndarray]:
     X = grid['x'].ravel()
     Z = grid['z'].ravel()
     mirror_mask = X > 0
     X_full = np.concatenate([X, -X[mirror_mask]])
     Z_full = np.concatenate([Z, Z[mirror_mask]])
-    return mtri.Triangulation(X_full, Z_full), mirror_mask
+    Xt, Zt = _transform_coords(X_full, Z_full, electrode_position)
+    return mtri.Triangulation(Xt, Zt), mirror_mask
 
 def _mirror_values(values: ArrayLike, mirror_mask: np.ndarray, *, flip_sign: bool = False) -> np.ndarray:
     V = np.asarray(values).ravel()
@@ -149,6 +215,7 @@ def plot_fields(
     colorbar_label: Optional[str] = None,
     show_image_charge: bool = False,
     full: bool = False,
+    electrode_position: str = "bottom",
     fixed_range: Optional[Tuple[float, float]] = None,
     panel_wspace: float = 0.20,
     cbar_width_ratio: float = 0.08,
@@ -165,11 +232,16 @@ def plot_fields(
 
     - `fixed_range=(vmin, vmax)` forces a specific color range (e.g., (0,1) for volume fractions).
     - `full=True` mirrors the grid across x=0 for a full view without recomputation.
+    - `electrode_position` rotates the view so the electrode appears on the chosen side.
 
     Parameters (new)
     ----------------
     full : bool
         If True, mirror the right-half grid to x<0 and plot the full view.
+    electrode_position : str
+        One of {'bottom', 'top', 'left', 'right'}.
+    x_range, y_range : tuple, optional
+        Bounds in physical x/z coordinates; they are rotated with electrode_position.
     panel_wspace : float
         GridSpec wspace (same between all adjacent columns).
     cbar_width_ratio : float
@@ -178,20 +250,26 @@ def plot_fields(
     """
     rc('font', **{'family': 'serif', 'serif': ['Computer Modern']})
     rc('text', usetex=True)
+    electrode_position = str(electrode_position).lower()
 
     electrode_height = _calculate_electrode_height(grid, show_image_charge)
-    x_lower, x_upper, y_lower, y_upper = _resolve_bounds(
+    x_lower, x_upper, z_lower, z_upper = _resolve_physical_bounds(
         x_range, y_range, electrode_height, full
     )
-    x_span = abs(x_upper - x_lower)
-    y_span = abs(y_upper - y_lower)
+    plot_x_lower, plot_x_upper, plot_z_lower, plot_z_upper = _transform_bounds(
+        x_lower, x_upper, z_lower, z_upper, electrode_position
+    )
+    x_span = abs(plot_x_upper - plot_x_lower)
+    y_span = abs(plot_z_upper - plot_z_lower)
     data_ratio = x_span / y_span if y_span > 0 else 1.0
 
     if full:
-        triang, mirror_mask = _full_triangulation_from_grid(grid)
+        triang, mirror_mask = _full_triangulation_from_grid(grid, electrode_position)
     else:
-        triang = _triangulation_from_grid(grid)
+        triang = _triangulation_from_grid(grid, electrode_position)
         mirror_mask = None
+
+    xlabel, ylabel = _axis_labels(electrode_position)
 
     # ---------- MULTI-FIELD ----------
     if isinstance(field_values, dict):
@@ -203,22 +281,23 @@ def plot_fields(
         # exactly matches the axes height.
         fig_height = 4.0
         fig_width_base = max(2.4 * n, 3.0)
-
         ncols = n + 1
         gaps = ncols - 1
-        ratio_sum = n + float(cbar_width_ratio)
-        gap_target = float(panel_wspace) * fig_width_base / (ncols + float(panel_wspace) * gaps)
+        ratio_sum_base = n + float(cbar_width_ratio)
+        base_axes_width = fig_width_base / (1 + float(panel_wspace) * gaps / ncols)
+        gap_target = float(panel_wspace) * base_axes_width / ncols
+        cbar_target = base_axes_width * float(cbar_width_ratio) / ratio_sum_base
 
-        if full:
-            required_width = fig_height * data_ratio * ratio_sum + gap_target * gaps
-            fig_width = max(fig_width_base, required_width)
-            denom = fig_width - gap_target * gaps
-            if denom > 0:
-                panel_wspace_use = gap_target * ncols / denom
-            else:
-                panel_wspace_use = float(panel_wspace)
+        needs_adjust = full or electrode_position != "bottom"
+        if needs_adjust:
+            panel_width = fig_height * data_ratio
+            axes_width = panel_width * n + cbar_target
+            fig_width = axes_width + gap_target * gaps
+            cbar_ratio_use = cbar_target / panel_width if panel_width > 0 else float(cbar_width_ratio)
+            panel_wspace_use = gap_target * ncols / axes_width if axes_width > 0 else float(panel_wspace)
         else:
             fig_width = fig_width_base
+            cbar_ratio_use = float(cbar_width_ratio)
             panel_wspace_use = float(panel_wspace)
 
         fig = plt.figure(figsize=(fig_width, fig_height), constrained_layout=False)
@@ -228,7 +307,7 @@ def plot_fields(
         gs = gridspec.GridSpec(
             1, n + 1,
             figure=fig,
-            width_ratios=[1.0] * n + [float(cbar_width_ratio)],
+            width_ratios=[1.0] * n + [float(cbar_ratio_use)],
             wspace=panel_wspace_use,
         )
 
@@ -280,15 +359,22 @@ def plot_fields(
             last_mappable = m
 
             ax.set_title(str(name))
-            ax.set_xlabel(r'$x$ [$\mathrm{\AA}$]')
+            ax.set_xlabel(xlabel)
             if idx == 0:
-                ax.set_ylabel(r'$z$ [$\mathrm{\AA}$]')
+                ax.set_ylabel(ylabel)
             else:
                 # Hide redundant y tick labels (keep ticks aligned via sharey)
                 ax.tick_params(labelleft=False)
 
-            _setup_axes_bounds(ax, x_range, y_range, electrode_height, full=full)
-            _add_ions(ax, grid, show_image_charge)
+            _setup_axes_bounds(
+                ax,
+                x_range,
+                y_range,
+                electrode_height,
+                full=full,
+                electrode_position=electrode_position,
+            )
+            _add_ions(ax, grid, show_image_charge, electrode_position=electrode_position)
 
         # Shared colorbar, thicker controllable via cbar_width_ratio
         sm = ScalarMappable(norm=norm, cmap=cmap)
@@ -331,11 +417,18 @@ def plot_fields(
         if colorbar_label:
             cbar.set_label(colorbar_label)
 
-        ax.set_xlabel(r'$x$ [$\mathrm{\AA}$]')
-        ax.set_ylabel(r'$z$ [$\mathrm{\AA}$]')
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel(ylabel)
 
-        _setup_axes_bounds(ax, x_range, y_range, electrode_height, full=full)
-        _add_ions(ax, grid, show_image_charge)
+        _setup_axes_bounds(
+            ax,
+            x_range,
+            y_range,
+            electrode_height,
+            full=full,
+            electrode_position=electrode_position,
+        )
+        _add_ions(ax, grid, show_image_charge, electrode_position=electrode_position)
 
         if title:
             ax.set_title(title)
@@ -354,11 +447,13 @@ def plot_volume_fractions(
     colorbar_label: Optional[str] = None,
     show_image_charge: bool = False,
     full: bool = False,
+    electrode_position: str = "bottom",
 ) -> plt.Figure:
     """
     Thin wrapper specialized for volume fractions ∈ [0,1].
     Ensures a shared fixed color range (0,1) and robust behavior for constant fields.
     Set full=True to mirror the right-half grid to x<0 for a full view.
+    Use electrode_position to rotate the view while keeping x_range/y_range in physical coords.
     """
     return plot_fields(
         grid,
@@ -371,6 +466,7 @@ def plot_volume_fractions(
         colorbar_label=colorbar_label,
         show_image_charge=show_image_charge,
         full=full,
+        electrode_position=electrode_position,
         fixed_range=(0.0, 1.0),
     )
 
@@ -385,6 +481,7 @@ def plot_dielectric_tensor(
     show_image_charge: bool = False,
     colorbar_label: Optional[str] = None,
     full: bool = False,
+    electrode_position: str = "bottom",
 ) -> plt.Figure:
     """
     Plot parallel and perpendicular dielectric constant components side by side.
@@ -410,6 +507,8 @@ def plot_dielectric_tensor(
         Label for the colorbar
     full : bool
         If True, mirror the right-half grid to x<0 and plot the full view.
+    electrode_position : str
+        One of {'bottom', 'top', 'left', 'right'}.
         
     Returns
     -------
@@ -430,6 +529,7 @@ def plot_dielectric_tensor(
         colorbar_label=colorbar_label,
         show_image_charge=show_image_charge,
         full=full,
+        electrode_position=electrode_position,
     )
 
 
@@ -552,6 +652,7 @@ def plot_dielectric_electrode_frame(
     show_image_charge: bool = False,
     colorbar_label: Optional[str] = None,
     full: bool = False,
+    electrode_position: str = "bottom",
 ) -> plt.Figure:
     """
     Plot dielectric tensor components in the electrode reference frame.
@@ -582,6 +683,8 @@ def plot_dielectric_electrode_frame(
         Label for the colorbar
     full : bool
         If True, mirror the right-half grid to x<0 and plot the full view.
+    electrode_position : str
+        One of {'bottom', 'top', 'left', 'right'}.
         
     Returns
     -------
@@ -617,6 +720,7 @@ def plot_dielectric_electrode_frame(
         colorbar_label=colorbar_label or r'$\varepsilon$',
         show_image_charge=show_image_charge,
         full=full,
+        electrode_position=electrode_position,
     )
 
 
@@ -784,6 +888,7 @@ def plot_susceptibility_tensor(
     y_range: Optional[Tuple[float, float]] = None,
     show_image_charge: bool = False,
     full: bool = False,
+    electrode_position: str = "bottom",
 ) -> plt.Figure:
     """
     Plot orientational susceptibility tensor components (χ^or_∥ and χ^or_⊥).
@@ -807,6 +912,8 @@ def plot_susceptibility_tensor(
         Whether to show the image charge
     full : bool
         If True, mirror the right-half grid to x<0 and plot the full view.
+    electrode_position : str
+        One of {'bottom', 'top', 'left', 'right'}.
         
     Returns
     -------
@@ -828,4 +935,5 @@ def plot_susceptibility_tensor(
         colorbar_label=r'$\chi^{\mathrm{or}}$',
         show_image_charge=show_image_charge,
         full=full,
+        electrode_position=electrode_position,
     )
