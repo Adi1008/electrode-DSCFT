@@ -562,10 +562,23 @@ def _validate_volume_fractions(bulk_volume_fractions: np.ndarray) -> None:
             f"Right now, your volume fractions sum to {np.sum(bulk_volume_fractions):.6f}. Volume fractions must sum to 1."
         )
 
-def _make_image_charge(ion, include_image_charge: bool) -> components.Ion:
-    return components.Ion(charge=(-ion.charge if include_image_charge else 0),
+def _validate_image_charge_alpha(image_charge_alpha: float) -> float:
+    try:
+        alpha = float(image_charge_alpha)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("image_charge_alpha must be a float in [-1, 1].") from exc
+    if not (-1.0 <= alpha <= 1.0):
+        raise ValueError("image_charge_alpha must be within [-1, 1].")
+    return alpha
+
+def _make_image_charge(ion, image_charge_alpha: float) -> components.Ion:
+    alpha = _validate_image_charge_alpha(image_charge_alpha)
+    return components.Ion(charge=(alpha * ion.charge),
                           radius=ion.radius_angstroms,
-                          name=(f"mirror_{ion.name}" if include_image_charge else None))
+                          name=(f"mirror_{ion.name}" if abs(alpha) > 0.0 else None))
+
+def _calculate_vacuum_correction(q1, q2, a1, d_nd):
+    return (q1**2) / (2 * a1) - (q1**2) / (8 * d_nd) + (q2**2) / (8 * d_nd) + (q1 * q2) / (4 * d_nd)
     
 def _make_solvent_arrays(solvents):
     alpha = np.array([s.polarizability_si for s in solvents])
@@ -612,12 +625,12 @@ def _calculate_constants(alpha, v, muBar, q, f, a_tilde, v_tilde, temperature: f
     }
     return csts
 
-def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True, surface_length=None):
+def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_points=40, tau_points=40, image_charge_alpha: float = -1.0, temperature: float = DEFAULT_TEMP, verbose=True, surface_length=None):
     """Calculate equilibrium fields for ion pair"""
 
     _validate_volume_fractions(bulk_volume_fractions)
 
-    image_charge = _make_image_charge(ion, include_image_charge)
+    image_charge = _make_image_charge(ion, image_charge_alpha)
     ions = [ion, image_charge]
 
     # Get solvent properties
@@ -740,10 +753,7 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
             volume_fractions_grids[solvent.name].flat[idx] = vfTot[i_solvent]
     
     # Vacuum correction
-    if include_image_charge:
-        vacCorr = ((q[0]**2)/(2 * a1)) - ((q[0]**2)/(4 * d_nd))
-    else:
-        vacCorr = ((q[0]**2)/(2 * a1)) - ((q[0]**2)/(8 * d_nd))
+    vacCorr = _calculate_vacuum_correction(q[0], q[1], a1, d_nd)
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
     # Calculate solvation free energy
@@ -768,13 +778,13 @@ def calculate_equilibrium_fields(solvents, ion, bulk_volume_fractions, d, sigma_
 
     return G_solv, grid, fields
 
-def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True, surface_length=None):
+def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volume_fractions, d, sigma_points=40, tau_points=40, image_charge_alpha: float = -1.0, temperature: float = DEFAULT_TEMP, verbose=True, surface_length=None):
     """Calculate nonequilibrium fields for ion pair"""
                 
     _validate_volume_fractions(bulk_volume_fractions)
     
-    initial_image_charge = _make_image_charge(initial_ion, include_image_charge)
-    final_image_charge = _make_image_charge(final_ion, include_image_charge)
+    initial_image_charge = _make_image_charge(initial_ion, image_charge_alpha)
+    final_image_charge = _make_image_charge(final_ion, image_charge_alpha)
     ionsR = [initial_ion, initial_image_charge]
     ionsP = [final_ion, final_image_charge]
 
@@ -913,10 +923,7 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
         dpEl.flat[idx] = resNonEq['dpEl']
 
     # Vacuum correction (using Product charge)
-    if include_image_charge:
-        vacCorr = (qf[0]**2/(2 * a1)) - (qf[0]**2/(4 * d_nd))
-    else:
-        vacCorr = (qf[0]**2/(2 * a1)) - (qf[0]**2/(8 * d_nd))
+    vacCorr = _calculate_vacuum_correction(qf[0], qf[1], a1, d_nd)
     vacCorrDim = vacCorr * csts['Gvaccoeff']
     
     kcalbeta = csts["kcalbeta"]
@@ -942,7 +949,7 @@ def calculate_nonequilibrium_fields(solvents, initial_ion, final_ion, bulk_volum
 
     return G_N, grid, fields
 
-def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points=40, tau_points=40, include_image_charge=True, temperature: float = DEFAULT_TEMP, verbose=True, surface_length=None):
+def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions, d, sigma_points=40, tau_points=40, image_charge_alpha: float = -1.0, temperature: float = DEFAULT_TEMP, verbose=True, surface_length=None):
     """Calculate reorganization energy for charge transfer"""
     
     _validate_volume_fractions(bulk_volume_fractions)
@@ -950,10 +957,10 @@ def calculate_reorganization_energy(solvents, ionR, ionP, bulk_volume_fractions,
     noneq_ion = components.Ion(charge=ionR.charge, radius=ionP.radius_angstroms, name="noneq_ion")
 
     # Unpack tuple return: (G_N, grid, fields)
-    G_N, _, _ = calculate_nonequilibrium_fields(solvents, noneq_ion, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose, surface_length=surface_length)
+    G_N, _, _ = calculate_nonequilibrium_fields(solvents, noneq_ion, ionP, bulk_volume_fractions, d, sigma_points, tau_points, image_charge_alpha, temperature=temperature, verbose=verbose, surface_length=surface_length)
     
     # Unpack tuple return: (G_P, grid, fields)
-    G_P, _, _ = calculate_equilibrium_fields(solvents, ionP, bulk_volume_fractions, d, sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=verbose, surface_length=surface_length)
+    G_P, _, _ = calculate_equilibrium_fields(solvents, ionP, bulk_volume_fractions, d, sigma_points, tau_points, image_charge_alpha, temperature=temperature, verbose=verbose, surface_length=surface_length)
 
     lambda_reorg = G_N - G_P
     if verbose:
@@ -973,7 +980,7 @@ def calculate_g_curves(
     zeta_range=(-0.5, 1.5),
     sigma_points=40,
     tau_points=40,
-    include_image_charge=True,
+    image_charge_alpha: float = -1.0,
     temperature: float = DEFAULT_TEMP,
     verbose=True,
     overpotential=0.0,
@@ -1011,8 +1018,8 @@ def calculate_g_curves(
         Grid points in sigma direction (default: 40)
     tau_points : int, optional
         Grid points in tau direction (default: 40)
-    include_image_charge : bool, optional
-        Include image charge in electrode (default: True)
+    image_charge_alpha : float, optional
+        Effective image charge scaling in [-1, 1] (default: -1.0)
     verbose : bool, optional
         Show progress information (default: True)
     
@@ -1044,12 +1051,12 @@ def calculate_g_curves(
     # Calculate reference free energies (Equilibrium) - Unpack tuples
     G_R_ref, _, _ = calculate_equilibrium_fields(
         solvents, initial_ion, bulk_volume_fractions, distance,
-        sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False, surface_length=surface_length
+        sigma_points, tau_points, image_charge_alpha, temperature=temperature, verbose=False, surface_length=surface_length
     )
     
     G_P_ref, _, _ = calculate_equilibrium_fields(
         solvents, final_ion, bulk_volume_fractions, distance,
-        sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False, surface_length=surface_length
+        sigma_points, tau_points, image_charge_alpha, temperature=temperature, verbose=False, surface_length=surface_length
     )
     
     # Initialize reaction coordinate and free energy arrays
@@ -1077,7 +1084,7 @@ def calculate_g_curves(
         # Unpack tuple from non-equilibrium calculation
         val_R, _, _ = calculate_nonequilibrium_fields(
             solvents, intermediate_ion_R, initial_ion, bulk_volume_fractions, distance,
-            sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False, surface_length=surface_length
+            sigma_points, tau_points, image_charge_alpha, temperature=temperature, verbose=False, surface_length=surface_length
         )
         G_R[i] = val_R - G_R_ref
         
@@ -1085,7 +1092,7 @@ def calculate_g_curves(
         # Unpack tuple from non-equilibrium calculation
         val_P, _, _ = calculate_nonequilibrium_fields(
             solvents, intermediate_ion_P, final_ion, bulk_volume_fractions, distance,
-            sigma_points, tau_points, include_image_charge, temperature=temperature, verbose=False, surface_length=surface_length
+            sigma_points, tau_points, image_charge_alpha, temperature=temperature, verbose=False, surface_length=surface_length
         )
         G_P[i] = val_P - G_P_ref
     

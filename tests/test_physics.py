@@ -29,46 +29,46 @@ def test_surface_gamma_requires_length():
     solvents = [components.Solvent("water", surface_gamma=-0.5)]
     with pytest.raises(ValueError, match="surface_length"):
         physics.calculate_equilibrium_fields(
-            solvents, ion, [1.0], 3.0, sigma_points=10, tau_points=10, include_image_charge=False, verbose=False
+            solvents, ion, [1.0], 3.0, sigma_points=10, tau_points=10, image_charge_alpha=0.0, verbose=False
         )
 
-@pytest.mark.parametrize("ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, include_image_charge, expected",
+@pytest.mark.parametrize("ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_alpha, expected",
                          [
-                             ('li1', ['meoh'], [1.0], 3, 60, 100, False, -104.30664974622975),
-                             ('li1', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 40, 60, False, -123.55366502454352),
-                             ('li1', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 40, 40, True, -107.89785810028387),
-                             ('li1', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 20, 40, 40, True, -134.60928037211372),
-                             ('li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 20, 40, 40, True, 6.223274352093608e-07),
+                             ('li1', ['meoh'], [1.0], 3, 60, 100, 0.0, -104.30664974622975),
+                             ('li1', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 40, 60, 0.0, -123.55366502454352),
+                             ('li1', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 40, 40, -1.0, -107.89785810028387),
+                             ('li1', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 20, 40, 40, -1.0, -134.60928037211372),
+                             ('li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 20, 40, 40, -1.0, 6.223274352093608e-07),
                          ])
-def test_calculate_equilibrium_solvation_energy(ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, include_image_charge, expected):
+def test_calculate_equilibrium_solvation_energy(ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_alpha, expected):
     ion = components.Ion(ion_name)
     solvents = [components.Solvent(s) for s in solvent_names]
-    G_solv, _, _ = physics.calculate_equilibrium_fields(solvents, ion, volume_fractions, distance_to_electrode, sigma_points, tau_points, include_image_charge=include_image_charge, verbose=False)
+    G_solv, _, _ = physics.calculate_equilibrium_fields(solvents, ion, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_alpha=image_charge_alpha, verbose=False)
     assert np.isclose(G_solv, expected)
 
-@pytest.mark.parametrize("initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, include_image_charge, expected",
+@pytest.mark.parametrize("initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_alpha, expected",
                          [
-                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 5, 50, 50, True, 33.89725727234333),
-                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 10, 50, 50, True, 37.99113873082109),
-                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 10, 50, 50, False, 39.88584344196977)
+                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 5, 50, 50, -1.0, 33.89725727234333),
+                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 10, 50, 50, -1.0, 37.99113873082109),
+                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 10, 50, 50, 0.0, 39.88584344196977)
                          ])
-def test_calculate_reorganization_energy(initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, include_image_charge, expected):
+def test_calculate_reorganization_energy(initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_alpha, expected):
     ionR = components.Ion(initial_ion_name)
     ionP = components.Ion(final_ion_name)
     solvents = [components.Solvent(s) for s in solvent_names]
-    lambda_reorg, _, _ = physics.calculate_reorganization_energy(solvents, ionR, ionP, volume_fractions, distance_to_electrode, sigma_points=sigma_points, tau_points=tau_points, include_image_charge=include_image_charge, verbose=False)
+    lambda_reorg, _, _ = physics.calculate_reorganization_energy(solvents, ionR, ionP, volume_fractions, distance_to_electrode, sigma_points=sigma_points, tau_points=tau_points, image_charge_alpha=image_charge_alpha, verbose=False)
     assert np.isclose(lambda_reorg, expected)
 
-@pytest.mark.parametrize("initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, num_points, zeta_range, include_image_charge, expected_G_R, expected_G_P",
+@pytest.mark.parametrize("initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, num_points, zeta_range, image_charge_alpha, expected_G_R, expected_G_P",
                          [
-                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 3, (-0.1, 1.1), False, [0, 8.03496597, 69.2281026], [38.17889863, 9.96047816, 0.]),
-                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 3, (-0.1, 1.1), True, [0, 5.9721498, 59.69001595], [28.09876051, 8.05057317, 0.])
+                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 3, (-0.1, 1.1), 0.0, [0, 8.03496597, 69.2281026], [38.17889863, 9.96047816, 0.]),
+                             ('li1', 'li0', ['water', 'dmso', 'meoh', 'mecn', 'pyridine', '2propanol'], [0.1, 0.18, 0.18, 0.18, 0.18, 0.18], 2.5, 3, (-0.1, 1.1), -1.0, [0, 5.9721498, 59.69001595], [28.09876051, 8.05057317, 0.])
 
                          ])
-def test_calculate_g_curves(initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, num_points, zeta_range, include_image_charge, expected_G_R, expected_G_P):
+def test_calculate_g_curves(initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, num_points, zeta_range, image_charge_alpha, expected_G_R, expected_G_P):
     ionR = components.Ion(initial_ion_name)
     ionP = components.Ion(final_ion_name)
     solvents = [components.Solvent(s) for s in solvent_names]
-    zeta_vals, G_R, G_P = physics.calculate_g_curves(solvents, initial_ion=ionR, final_ion=ionP, bulk_volume_fractions=volume_fractions, distance=distance_to_electrode, zeta_range=zeta_range, num_points=num_points, include_image_charge=include_image_charge, verbose=False)
+    zeta_vals, G_R, G_P = physics.calculate_g_curves(solvents, initial_ion=ionR, final_ion=ionP, bulk_volume_fractions=volume_fractions, distance=distance_to_electrode, zeta_range=zeta_range, num_points=num_points, image_charge_alpha=image_charge_alpha, verbose=False)
     assert np.allclose(G_R, expected_G_R, rtol=1e-5)
     assert np.allclose(G_P, expected_G_P, rtol=1e-5)

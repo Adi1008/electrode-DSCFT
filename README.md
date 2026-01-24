@@ -60,7 +60,7 @@ G_solv, grid, fields = physics.calculate_equilibrium_fields(
     d=distance,
     sigma_points=40,
     tau_points=40,
-    include_image_charge=True,
+    image_charge_alpha=-1.0,
     temperature=298.15  # Kelvin
 )
 
@@ -87,7 +87,7 @@ lambda_reorg, G_N, G_P = physics.calculate_reorganization_energy(
     ionP=ionP,
     bulk_volume_fractions=volume_fractions,
     d=5.0,  # Angstroms
-    include_image_charge=True
+    image_charge_alpha=-1.0
 )
 
 print(f"Reorganization energy: {lambda_reorg:.2f} kcal/mol")

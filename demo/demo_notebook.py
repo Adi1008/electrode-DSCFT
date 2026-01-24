@@ -51,7 +51,7 @@ def _(
     solvents,
     volume_fractions,
 ):
-    G_solv, grid, fields = physics.calculate_equilibrium_fields(solvents, ion_R, volume_fractions, distance_to_electrode, sigma_points=SIGMA_POINTS, tau_points=TAU_POINTS, include_image_charge=True)
+    G_solv, grid, fields = physics.calculate_equilibrium_fields(solvents, ion_R, volume_fractions, distance_to_electrode, sigma_points=SIGMA_POINTS, tau_points=TAU_POINTS)
     return fields, grid
 
 
@@ -106,7 +106,7 @@ def _(
     solvents,
     volume_fractions,
 ):
-    reorganization_energy, G_N, G_P = physics.calculate_reorganization_energy(solvents, ion_R, ion_P, volume_fractions, distance_to_electrode, sigma_points=SIGMA_POINTS, tau_points=TAU_POINTS, include_image_charge=True)
+    reorganization_energy, G_N, G_P = physics.calculate_reorganization_energy(solvents, ion_R, ion_P, volume_fractions, distance_to_electrode, sigma_points=SIGMA_POINTS, tau_points=TAU_POINTS)
     return
 
 
