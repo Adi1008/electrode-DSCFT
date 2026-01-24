@@ -1,4 +1,3 @@
-
 # tests/test_geometry.py
 """
 Hardcoded tests for bispherical geometry calculations.
@@ -24,18 +23,54 @@ from electrode_DSCFT import geometry, components
 
 # --- Snapshot of vetted cases for the geometry ---
 CASES = [
-dict(R1=1, R2=1, d=5, a_tilde=1, R1_nd=1, R2_nd=1, d_nd=5, sigma1=2.292431669561, sigma2=-2.292431669561, f=4.898979486),
-dict(R1=0.92, R2=0.92, d=2.5, a_tilde=0.92, R1_nd=1, R2_nd=1, d_nd=2.717391304348, sigma1=1.657102075477, sigma2=-1.657102075477, f=2.526700517),
-dict(R1=0.785, R2=0.785, d=10, a_tilde=0.785, R1_nd=1, R2_nd=1, d_nd=12.738853503185, sigma1=3.236259700017, sigma2=-3.236259700017, f=12.69954285),
+    dict(
+        R1=1,
+        R2=1,
+        d=5,
+        a_tilde=1,
+        R1_nd=1,
+        R2_nd=1,
+        d_nd=5,
+        sigma1=2.292431669561,
+        sigma2=-2.292431669561,
+        f=4.898979486,
+    ),
+    dict(
+        R1=0.92,
+        R2=0.92,
+        d=2.5,
+        a_tilde=0.92,
+        R1_nd=1,
+        R2_nd=1,
+        d_nd=2.717391304348,
+        sigma1=1.657102075477,
+        sigma2=-1.657102075477,
+        f=2.526700517,
+    ),
+    dict(
+        R1=0.785,
+        R2=0.785,
+        d=10,
+        a_tilde=0.785,
+        R1_nd=1,
+        R2_nd=1,
+        d_nd=12.738853503185,
+        sigma1=3.236259700017,
+        sigma2=-3.236259700017,
+        f=12.69954285,
+    ),
 ]
+
 
 # Pretty IDs in the pytest output
 def _idfn(case):
     return f"R1={case['R1']} R2={case['R2']} d={case['d']}"
 
+
 # Tolerances
 RTOL = 1e-8
 ATOL = 1e-10
+
 
 @pytest.mark.parametrize("case", CASES, ids=_idfn)
 def test_calculate_a_tilde(case):
@@ -66,7 +101,7 @@ def test_nondimensionalization(case):
     # Use the stored a_tilde snapshot for independence from the first test.
     R1_nd = case["R1"] / case["a_tilde"]
     R2_nd = case["R2"] / case["a_tilde"]
-    d_nd  = case["d"]  / case["a_tilde"]
+    d_nd = case["d"] / case["a_tilde"]
 
     assert np.isclose(R1_nd, case["R1_nd"], rtol=RTOL, atol=ATOL), (
         f"R1_nd mismatch: got {R1_nd}, expected {case['R1_nd']}"
@@ -85,10 +120,16 @@ def test_sign_conventions(case):
     assert case["sigma1"] > 0, "Expected sigma1 > 0"
     assert case["sigma2"] < 0, "Expected sigma2 < 0"
     assert case["f"] > 0, "Expected focal length f > 0"
-    
+
+
 def test_distance_is_greater_than_radii():
     """Test that an error is raised if the distance from the ion center to the electrode surface is less than the ion radius."""
-    with pytest.raises(ValueError, match="The distance to the electrode surface must be greater than the radius of the ion so that the ion does not ''overlap'' with the electrode."):
+    with pytest.raises(
+        ValueError,
+        match="The distance to the electrode surface must be greater than the radius of the ion so that the ion does not ''overlap'' with the electrode.",
+    ):
         ion = components.Ion(radius=1.0, charge=1, name="test_ion1")
-        image_charge = components.Ion(radius=ion.radius_angstroms, charge=-ion.charge, name="image_charge")
+        image_charge = components.Ion(
+            radius=ion.radius_angstroms, charge=-ion.charge, name="image_charge"
+        )
         geometry.construct_bispherical_grid(ion, image_charge, 0.5)

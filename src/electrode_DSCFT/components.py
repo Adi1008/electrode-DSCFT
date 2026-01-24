@@ -5,6 +5,7 @@ from typing import Optional
 # Load data files once at module level
 _DATA_DIR = Path(__file__).parent / "data"
 
+
 def _load_yaml(filename):
     filepath = _DATA_DIR / filename
     if filepath.exists():
@@ -12,19 +13,32 @@ def _load_yaml(filename):
             return yaml.safe_load(f)
     return {}
 
+
 SOLVENT_DATA = _load_yaml("solvents.yaml").get("solvents", {})
 ION_DATA = _load_yaml("ions.yaml").get("ions", {})
+
 
 def print_available_solvents(include_details: bool = False):
     """List all available solvents in the library."""
     title = "Available Solvents"
-    print(title + "\n" + "=" * len(title) + "\n" + ", ".join(sorted(SOLVENT_DATA.keys())) + "\n")
-    
+    print(
+        title
+        + "\n"
+        + "=" * len(title)
+        + "\n"
+        + ", ".join(sorted(SOLVENT_DATA.keys()))
+        + "\n"
+    )
+
     if include_details:
         subheader = "Detailed Solvent Properties"
         print(subheader + "\n" + "=" * len(subheader))
-        print("Units: dipole_moment (Debye), molecular_volume (Å³), polarizability (Å³)" + "\n" + "-" * 80)
-        
+        print(
+            "Units: dipole_moment (Debye), molecular_volume (Å³), polarizability (Å³)"
+            + "\n"
+            + "-" * 80
+        )
+
         for solvent in sorted(SOLVENT_DATA.keys()):
             data = SOLVENT_DATA[solvent]
             print(f"{solvent:<12} | ", end="")
@@ -32,30 +46,42 @@ def print_available_solvents(include_details: bool = False):
             print(f"volume: {data['molecular_volume']:<8.2f} | ", end="")
             print(f"polarizability: {data['polarizability']:<8.3f}")
         print()
-    print("Note: you can create custom solvents by passing properties as keyword arguments to the Solvent class.\nFor example: custom_solvent = Solvent(name='custom_solvent', dipole_moment=2.5, molecular_volume=50.0, polarizability=3.0)\n")
+    print(
+        "Note: you can create custom solvents by passing properties as keyword arguments to the Solvent class.\nFor example: custom_solvent = Solvent(name='custom_solvent', dipole_moment=2.5, molecular_volume=50.0, polarizability=3.0)\n"
+    )
+
 
 def print_available_ions(include_details: bool = False):
     """List all available ions in the library."""
     title = "Available Ions"
-    print(title + "\n" + "=" * len(title) + "\n" + ", ".join(sorted(ION_DATA.keys())) + "\n")
+    print(
+        title
+        + "\n"
+        + "=" * len(title)
+        + "\n"
+        + ", ".join(sorted(ION_DATA.keys()))
+        + "\n"
+    )
 
     if include_details:
         subheader = "Detailed Ion Properties"
         print(subheader + "\n" + "=" * len(subheader))
         print("Units: charge (e), radius (Å)" + "\n" + "-" * 50)
-        
+
         for ion in sorted(ION_DATA.keys()):
             data = ION_DATA[ion]
             print(f"{ion:<12} | ", end="")  # Removed .title()
             print(f"charge: {data['charge']:<d} | ", end="")
             print(f"radius: {data['radius']:.3f} Å")
         print()
-        print("Note: you can create custom ions by passing properties as keyword arguments to the Ion class.\nFor example: custom_ion = Ion(name='custom_ion', charge=1, radius=1.0)\n")
+        print(
+            "Note: you can create custom ions by passing properties as keyword arguments to the Ion class.\nFor example: custom_ion = Ion(name='custom_ion', charge=1, radius=1.0)\n"
+        )
 
 
 class Solvent:
     """Solvent with library lookup or custom properties"""
-    
+
     def __init__(self, id: Optional[str] = None, **kwargs):
         surface_gamma = kwargs.get("surface_gamma", 0.0)
         surface_length = kwargs.get("surface_length", None)
@@ -78,7 +104,9 @@ class Solvent:
             self._dielectric_constant = kwargs.get("dielectric_constant")
 
         self._surface_gamma_kcal = float(surface_gamma)
-        self._surface_length_A = float(surface_length) if surface_length is not None else None
+        self._surface_length_angstrom = (
+            float(surface_length) if surface_length is not None else None
+        )
 
     @property
     def name(self):
@@ -109,7 +137,7 @@ class Solvent:
     def molecular_volume_si(self):
         """Volume in m^3"""
         return self._molecular_volume * 1e-30
-    
+
     @property
     def polarizability_si(self):
         """Polarizability in F*m^2"""
@@ -121,19 +149,21 @@ class Solvent:
         return self._surface_gamma_kcal
 
     @property
-    def surface_length_A(self) -> Optional[float]:
+    def surface_length_angstrom(self) -> Optional[float]:
         """Surface-field decay length in Angstroms."""
-        return self._surface_length_A
+        return self._surface_length_angstrom
 
     def __repr__(self):
-        return (f"Solvent(name='{self.name}', dipole_moment={self.dipole_moment_D} D, "
-                f"molecular_volume={self.molecular_volume_A3} Å³, "
-                f"polarizability={self.polarizability_A3} Å³)")
+        return (
+            f"Solvent(name='{self.name}', dipole_moment={self.dipole_moment_D} D, "
+            f"molecular_volume={self.molecular_volume_A3} Å³, "
+            f"polarizability={self.polarizability_A3} Å³)"
+        )
 
 
 class Ion:
     """Ion with library lookup or custom properties"""
-    
+
     def __init__(self, id: Optional[str] = None, **kwargs):
         if id:
             # Load from library
@@ -148,12 +178,12 @@ class Ion:
             self._name = kwargs.get("name", "custom")
             self._charge = kwargs["charge"]
             self._radius = kwargs["radius"]
-    
+
     @property
     def name(self):
         """Return the name of the ion."""
         return self._name
-    
+
     @property
     def radius_angstroms(self):
         """Return the radius in angstroms"""
@@ -163,11 +193,11 @@ class Ion:
     def radius_si(self):
         """Return the radius in meters"""
         return self._radius * 1e-10
-    
+
     @property
     def charge(self):
         """Return the charge of the ion, in units of the elementary charge (i.e., +1, -1, +2, etc.)"""
         return self._charge
-    
+
     def __repr__(self):
         return f"Ion(name='{self.name}', charge={self.charge}, radius={self.radius_angstroms} Å)"
