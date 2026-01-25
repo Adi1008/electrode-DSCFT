@@ -56,6 +56,23 @@ def exp_from_logs(log_terms):
     return v, lse
 
 
+def _normalize_bulk_volume_fractions(bulk_volume_fractions):
+    """Normalize bulk volume fractions or return a uniform fallback if sum <= 0."""
+    bulk_volume_fractions = np.asarray(bulk_volume_fractions, dtype=float)
+    if bulk_volume_fractions.sum() <= 0:
+        return np.ones_like(bulk_volume_fractions) / max(1, len(bulk_volume_fractions))
+    return bulk_volume_fractions / bulk_volume_fractions.sum()
+
+
+def _clip_and_normalize_volume_fractions(
+    volume_fractions, min_value: float = 1e-15, max_value: float = 1 - 1e-15
+):
+    """Clip volume fractions into (0,1) and renormalize to sum to 1."""
+    volume_fractions = np.asarray(volume_fractions, dtype=float)
+    volume_fractions = np.clip(volume_fractions, min_value, max_value)
+    return volume_fractions / volume_fractions.sum()
+
+
 def _surface_beta_u_at_ind(csts, grid, ind, eps: float = 1e-30):
     """
     Return per-solvent beta*U(z) at a grid index, or None if surface field is off.
@@ -130,8 +147,7 @@ def calculate_volume_fractions_from_u(
         csts, bulk_volume_fractions, delta_phi, u, beta_u=beta_u
     )
     local_volume_fractions, _ = exp_from_logs(log_terms)
-    local_volume_fractions = np.clip(local_volume_fractions, 1e-15, 1 - 1e-15)
-    return local_volume_fractions / local_volume_fractions.sum()
+    return _clip_and_normalize_volume_fractions(local_volume_fractions)
 
 
 def solve_u_equil(
@@ -301,8 +317,7 @@ def calculate_volume_fractions_from_u_non_eq(
         beta_u=beta_u,
     )
     local_volume_fractions, _ = exp_from_logs(log_terms)
-    local_volume_fractions = np.clip(local_volume_fractions, 1e-15, 1 - 1e-15)
-    return local_volume_fractions / local_volume_fractions.sum()
+    return _clip_and_normalize_volume_fractions(local_volume_fractions)
 
 
 def solve_dp(
@@ -470,8 +485,7 @@ def eps_tensor_xz_from_chi(
     return eps_xx, eps_zz, eps_xz
 
 
-def del_phi_diff_pair(csts, D_field, ind, local_volume_fractions, delta_phi_guess):
-    """Calculate displacement field difference for pair"""
+def _screened_delta_phi(csts, D_field, ind, local_volume_fractions, delta_phi_guess):
     screen = 1 / (
         1
         + calculate_electronic_susceptibility(csts, local_volume_fractions)
@@ -481,39 +495,32 @@ def del_phi_diff_pair(csts, D_field, ind, local_volume_fractions, delta_phi_gues
     )
     dpx = D_field["D_x"].flat[ind] * screen
     dpz = D_field["D_z"].flat[ind] * screen
-    delta_phi_final = np.sqrt(dpx**2 + dpz**2)
+    return np.sqrt(dpx**2 + dpz**2)
+
+
+def del_phi_diff_pair(csts, D_field, ind, local_volume_fractions, delta_phi_guess):
+    """Calculate displacement field difference for pair"""
+    delta_phi_final = _screened_delta_phi(
+        csts, D_field, ind, local_volume_fractions, delta_phi_guess
+    )
     delta_phi_error = abs(delta_phi_final - delta_phi_guess)
     return delta_phi_error
 
 
 def dp_DP(csts, D_field, ind, local_volume_fractions, delta_phi_guess):
     """Calculate displacement field derivative"""
-    screen = 1 / (
-        1
-        + calculate_electronic_susceptibility(csts, local_volume_fractions)
-        + calculate_orientational_susceptibility(
-            csts, local_volume_fractions, delta_phi_guess
-        )
+    delta_phi_final = _screened_delta_phi(
+        csts, D_field, ind, local_volume_fractions, delta_phi_guess
     )
-    dpx = D_field["D_x"].flat[ind] * screen
-    dpz = D_field["D_z"].flat[ind] * screen
-    delta_phi_final = np.sqrt(dpx**2 + dpz**2)
     delta_phi_error = delta_phi_final - delta_phi_guess
     return delta_phi_error
 
 
 def dp_eq_mix(csts, D_field, ind, local_volume_fractions, delta_phi_guess):
     """Calculate equilibrium displacement field"""
-    screen = 1 / (
-        1
-        + calculate_electronic_susceptibility(csts, local_volume_fractions)
-        + calculate_orientational_susceptibility(
-            csts, local_volume_fractions, delta_phi_guess
-        )
+    delta_phi_eq = _screened_delta_phi(
+        csts, D_field, ind, local_volume_fractions, delta_phi_guess
     )
-    dpx = D_field["D_x"].flat[ind] * screen
-    dpz = D_field["D_z"].flat[ind] * screen
-    delta_phi_eq = np.sqrt(dpx**2 + dpz**2)
     return delta_phi_eq
 
 
@@ -534,15 +541,9 @@ def calculate_equilibrium_fields_at_point(
     nsolv = len(bulk_volume_fractions)
 
     # Defaults (bulk-like) in case everything fails
-    bulk_volume_fractions_normalized = np.asarray(bulk_volume_fractions, dtype=float)
-    if bulk_volume_fractions_normalized.sum() <= 0:
-        bulk_volume_fractions_normalized = np.ones_like(
-            bulk_volume_fractions_normalized
-        ) / max(1, len(bulk_volume_fractions_normalized))
-    else:
-        bulk_volume_fractions_normalized = (
-            bulk_volume_fractions_normalized / bulk_volume_fractions_normalized.sum()
-        )
+    bulk_volume_fractions_normalized = _normalize_bulk_volume_fractions(
+        bulk_volume_fractions
+    )
 
     beta_u = _surface_beta_u_at_ind(csts, grid, ind, eps=eps)
 
@@ -557,11 +558,8 @@ def calculate_equilibrium_fields_at_point(
             bulk_volume_fractions_normalized,
         )
 
-    local_volume_fractions_initial = np.clip(
-        local_volume_fractions_initial, 1e-15, 1 - 1e-15
-    )
-    local_volume_fractions_initial = (
-        local_volume_fractions_initial / local_volume_fractions_initial.sum()
+    local_volume_fractions_initial = _clip_and_normalize_volume_fractions(
+        local_volume_fractions_initial
     )
 
     # 2) dp with v1
@@ -580,8 +578,9 @@ def calculate_equilibrium_fields_at_point(
     except Exception:
         u_star, local_volume_fractions = u_initial, local_volume_fractions_initial
 
-    local_volume_fractions = np.clip(local_volume_fractions, 1e-15, 1 - 1e-15)
-    local_volume_fractions = local_volume_fractions / local_volume_fractions.sum()
+    local_volume_fractions = _clip_and_normalize_volume_fractions(
+        local_volume_fractions
+    )
 
     # 4) susceptibilities (guarded)
     try:
@@ -1094,15 +1093,7 @@ def calculate_nonequilibrium_fields(
     qf = [ion.charge for ion in ions_product]
     csts["qf"] = np.array(qf)
 
-    D_x_final = (
-        qf[0] / grid["r1_nd"] ** 2 * grid["cos1"]
-        + qf[1] / grid["r2_nd"] ** 2 * grid["cos2"]
-    )
-    D_z_final = (
-        qf[0] / grid["r1_nd"] ** 2 * grid["sin1"]
-        + qf[1] / grid["r2_nd"] ** 2 * grid["sin2"]
-    )
-
+    D_x_final, D_z_final, _, _, _ = _calculate_displacement_fields(qf, grid)
     D_final = {"D_x": D_x_final, "D_z": D_z_final}
 
     # Initialize arrays
