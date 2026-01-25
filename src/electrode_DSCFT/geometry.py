@@ -49,11 +49,17 @@ def calculate_bispherical_parameters(
     a_tilde = calculate_a_tilde(ion1_radius, ion2_radius)
     a1 = ion1_radius / a_tilde
     a2 = ion2_radius / a_tilde
-    d = distance / a_tilde
+    distance_to_electrode_nd = distance / a_tilde
 
     # Calculate sigma bounds
-    sigma1 = np.arccosh((d**2 + a1**2 - a2**2) / (a1 * d))
-    sigma2 = -np.arccosh((d**2 - a1**2 + a2**2) / (a2 * d))
+    sigma1 = np.arccosh(
+        (distance_to_electrode_nd**2 + a1**2 - a2**2)
+        / (a1 * distance_to_electrode_nd)
+    )
+    sigma2 = -np.arccosh(
+        (distance_to_electrode_nd**2 - a1**2 + a2**2)
+        / (a2 * distance_to_electrode_nd)
+    )
 
     # Calculate focal length
     f = a1 * np.sinh(sigma1)  # Could also use: f = -a2 * np.sinh(sigma2)

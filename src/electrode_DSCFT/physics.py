@@ -57,7 +57,9 @@ def exp_from_logs(log_terms):
 
 
 def _surface_beta_u_at_ind(csts, grid, ind, eps: float = 1e-30):
-    """Return per-solvent beta*U(z) at a grid index, or None if surface field is off."""
+    """
+    Return per-solvent beta*U(z) at a grid index, or None if surface field is off.
+    """
     surface_gamma = csts.get("surface_gamma_kcal")
     surface_length = csts.get("surface_length_angstrom")
     kcal_beta = csts.get("kcal_beta")
@@ -304,16 +306,16 @@ def calculate_volume_fractions_from_u_non_eq(
 
 
 def solve_dp(
-    csts, d_field, ind, local_volume_fractions, delta_phi_guess, eps: float = 1e-12
+    csts, D_field, ind, local_volume_fractions, delta_phi_guess, eps: float = 1e-12
 ):
     """
     Solve h(dp) = dp - rhs(dp) = 0 with a robust bracket (brentq).
     rhs(dp) = ||D|| / (1 + chi_el(v) + chi_or(v, dp))
     """
-    d_x = float(d_field["d_x"].flat[ind])
-    d_z = float(d_field["d_z"].flat[ind])
-    d_mag = np.hypot(d_x, d_z)
-    if d_mag < eps:
+    D_x = float(D_field["D_x"].flat[ind])
+    D_z = float(D_field["D_z"].flat[ind])
+    D_mag = np.hypot(D_x, D_z)
+    if D_mag < eps:
         return 0.0
 
     alpha_ratio = np.asarray(csts["alpha_ratio"], dtype=float)
@@ -336,15 +338,15 @@ def solve_dp(
             chi_or += mu_ratio_pref[i] * (1.0 / dp) * term * local_volume_fractions[i]
 
         screening = 1.0 / (1.0 + chi_el + chi_or)
-        return d_mag * screening
+        return D_mag * screening
 
     def h(dp):
         return dp - rhs(dp)
 
-    # Natural bracket: rhs(dp) ∈ (0, d_mag], so h(0) ≤ 0 and h(d_mag) ≥ 0
+    # Natural bracket: rhs(dp) ∈ (0, D_mag], so h(0) ≤ 0 and h(D_mag) ≥ 0
     delta_phi_left = 0.0
     delta_phi_right = (
-        max(d_mag, float(delta_phi_guess) if np.isfinite(delta_phi_guess) else 0.0)
+        max(D_mag, float(delta_phi_guess) if np.isfinite(delta_phi_guess) else 0.0)
         + 10.0
     )
     return float(
@@ -435,8 +437,8 @@ def calculate_orientational_susceptibility_components(
 
 
 def eps_tensor_xz_from_chi(
-    d_x: float,
-    d_z: float,
+    D_x: float,
+    D_z: float,
     chi_el: float,
     chi_or_perp: float,
     chi_or_par: float,
@@ -451,10 +453,10 @@ def eps_tensor_xz_from_chi(
 
     Returns (eps_xx, eps_zz, eps_xz) in the electrode basis (x parallel, z normal).
     """
-    d_mag = float(np.hypot(d_x, d_z))
-    if d_mag > eps:
-        nx = d_x / d_mag
-        nz = d_z / d_mag
+    D_mag = float(np.hypot(D_x, D_z))
+    if D_mag > eps:
+        nx = D_x / D_mag
+        nz = D_z / D_mag
     else:
         nx = 0.0
         nz = 0.0
@@ -468,7 +470,7 @@ def eps_tensor_xz_from_chi(
     return eps_xx, eps_zz, eps_xz
 
 
-def del_phi_diff_pair(csts, d_field, ind, local_volume_fractions, delta_phi_guess):
+def del_phi_diff_pair(csts, D_field, ind, local_volume_fractions, delta_phi_guess):
     """Calculate displacement field difference for pair"""
     screen = 1 / (
         1
@@ -477,14 +479,14 @@ def del_phi_diff_pair(csts, d_field, ind, local_volume_fractions, delta_phi_gues
             csts, local_volume_fractions, delta_phi_guess
         )
     )
-    dpx = d_field["d_x"].flat[ind] * screen
-    dpz = d_field["d_z"].flat[ind] * screen
+    dpx = D_field["D_x"].flat[ind] * screen
+    dpz = D_field["D_z"].flat[ind] * screen
     delta_phi_final = np.sqrt(dpx**2 + dpz**2)
     delta_phi_error = abs(delta_phi_final - delta_phi_guess)
     return delta_phi_error
 
 
-def dp_DP(csts, d_field, ind, local_volume_fractions, delta_phi_guess):
+def dp_DP(csts, D_field, ind, local_volume_fractions, delta_phi_guess):
     """Calculate displacement field derivative"""
     screen = 1 / (
         1
@@ -493,14 +495,14 @@ def dp_DP(csts, d_field, ind, local_volume_fractions, delta_phi_guess):
             csts, local_volume_fractions, delta_phi_guess
         )
     )
-    dpx = d_field["d_x"].flat[ind] * screen
-    dpz = d_field["d_z"].flat[ind] * screen
+    dpx = D_field["D_x"].flat[ind] * screen
+    dpz = D_field["D_z"].flat[ind] * screen
     delta_phi_final = np.sqrt(dpx**2 + dpz**2)
     delta_phi_error = delta_phi_final - delta_phi_guess
     return delta_phi_error
 
 
-def dp_eq_mix(csts, d_field, ind, local_volume_fractions, delta_phi_guess):
+def dp_eq_mix(csts, D_field, ind, local_volume_fractions, delta_phi_guess):
     """Calculate equilibrium displacement field"""
     screen = 1 / (
         1
@@ -509,8 +511,8 @@ def dp_eq_mix(csts, d_field, ind, local_volume_fractions, delta_phi_guess):
             csts, local_volume_fractions, delta_phi_guess
         )
     )
-    dpx = d_field["d_x"].flat[ind] * screen
-    dpz = d_field["d_z"].flat[ind] * screen
+    dpx = D_field["D_x"].flat[ind] * screen
+    dpz = D_field["D_z"].flat[ind] * screen
     delta_phi_eq = np.sqrt(dpx**2 + dpz**2)
     return delta_phi_eq
 
@@ -518,7 +520,7 @@ def dp_eq_mix(csts, d_field, ind, local_volume_fractions, delta_phi_guess):
 def calculate_equilibrium_fields_at_point(
     csts,
     bulk_volume_fractions,
-    d_field,
+    D_field,
     ind,
     u_guess,
     delta_phi_guess,
@@ -565,7 +567,7 @@ def calculate_equilibrium_fields_at_point(
     # 2) dp with v1
     try:
         delta_phi_out = solve_dp(
-            csts, d_field, ind, local_volume_fractions_initial, delta_phi_guess, eps=eps
+            csts, D_field, ind, local_volume_fractions_initial, delta_phi_guess, eps=eps
         )
     except Exception:
         delta_phi_out = 0.0
@@ -639,8 +641,8 @@ def calculate_equilibrium_fields_at_point(
 
 def calculate_nonequilibrium_fields_at_point(
     csts,
-    d_initial,
-    d_final,
+    D_initial,
+    D_final,
     ind,
     chi_or,
     chi_el,
@@ -655,16 +657,16 @@ def calculate_nonequilibrium_fields_at_point(
     """
     # Calculate displacement fields
     # Note: delta_phi_orient is the equilibrium displacement of the reactant state (Reference)
-    delta_phi_orient_x = -d_initial["d_x"].flat[ind] / (1 + chi_el + chi_or)
-    delta_phi_orient_z = -d_initial["d_z"].flat[ind] / (1 + chi_el + chi_or)
+    delta_phi_orient_x = -D_initial["D_x"].flat[ind] / (1 + chi_el + chi_or)
+    delta_phi_orient_z = -D_initial["D_z"].flat[ind] / (1 + chi_el + chi_or)
     delta_phi_orient_mag = np.sqrt(delta_phi_orient_x**2 + delta_phi_orient_z**2)
 
     # delta_phi_el is the displacement field responding to the new charge (Product)
     # but screened by the old solvent structure (frozen chi_or)
-    delta_phi_el_x = -(d_final["d_x"].flat[ind] + chi_or * delta_phi_orient_x) / (
+    delta_phi_el_x = -(D_final["D_x"].flat[ind] + chi_or * delta_phi_orient_x) / (
         1 + chi_el
     )
-    delta_phi_el_z = -(d_final["d_z"].flat[ind] + chi_or * delta_phi_orient_z) / (
+    delta_phi_el_z = -(D_final["D_z"].flat[ind] + chi_or * delta_phi_orient_z) / (
         1 + chi_el
     )
     delta_phi_el_mag = np.sqrt(delta_phi_el_x**2 + delta_phi_el_z**2)
@@ -747,12 +749,12 @@ def _make_image_charge(ion, image_charge_alpha: float) -> components.Ion:
     )
 
 
-def _calculate_vacuum_correction(q1, q2, a1, d_nd):
+def _calculate_vacuum_correction(q1, q2, a1, distance_to_electrode_nd):
     return (
         (q1**2) / (2 * a1)
-        - (q1**2) / (8 * d_nd)
-        + (q2**2) / (8 * d_nd)
-        + (q1 * q2) / (4 * d_nd)
+        - (q1**2) / (8 * distance_to_electrode_nd)
+        + (q2**2) / (8 * distance_to_electrode_nd)
+        + (q1 * q2) / (4 * distance_to_electrode_nd)
     )
 
 
@@ -785,18 +787,18 @@ def _resolve_surface_length(solvents, surface_length):
 
 
 def _calculate_displacement_fields(q_pair, grid):
-    d_x = (
+    D_x = (
         q_pair[0] / grid["r1_nd"] ** 2 * grid["cos1"]
         + q_pair[1] / grid["r2_nd"] ** 2 * grid["cos2"]
     )
-    d_z = (
+    D_z = (
         q_pair[0] / grid["r1_nd"] ** 2 * grid["sin1"]
         + q_pair[1] / grid["r2_nd"] ** 2 * grid["sin2"]
     )
-    d_mag = np.sqrt(d_x**2 + d_z**2)
-    d_mag_1 = np.abs(q_pair[0] / grid["r1_nd"] ** 2)
-    d_mag_2 = np.abs(q_pair[1] / grid["r2_nd"] ** 2)
-    return d_x, d_z, d_mag, d_mag_1, d_mag_2
+    D_mag = np.sqrt(D_x**2 + D_z**2)
+    D_mag_1 = np.abs(q_pair[0] / grid["r1_nd"] ** 2)
+    D_mag_2 = np.abs(q_pair[1] / grid["r2_nd"] ** 2)
+    return D_x, D_z, D_mag, D_mag_1, D_mag_2
 
 
 def _calculate_constants(alpha, v, mu_bar, q, f, a_tilde, v_tilde, temperature: float):
@@ -823,7 +825,7 @@ def calculate_equilibrium_fields(
     solvents,
     ion,
     bulk_volume_fractions,
-    d,
+    distance_to_electrode,
     sigma_points=40,
     tau_points=40,
     image_charge_alpha: float = -1.0,
@@ -854,12 +856,12 @@ def calculate_equilibrium_fields(
 
     # Scaling
     grid = geometry.construct_bispherical_grid(
-        ion, image_charge, d, sigma_points, tau_points
+        ion, image_charge, distance_to_electrode, sigma_points, tau_points
     )
     a_tilde = grid["parameters"]["a_tilde"]
     a1 = grid["parameters"]["a1"]
     # a2 = grid['parameters']['a2'] # unused
-    d_nd = grid["parameters"]["distance_nd"]
+    distance_to_electrode_nd = grid["parameters"]["distance_nd"]
     f = grid["parameters"]["f"]
 
     # Constants structure
@@ -874,15 +876,15 @@ def calculate_equilibrium_fields(
     z = grid["z_nd"]
 
     # Calculate displacement fields
-    d_x, d_z, d_mag, d_mag_1, d_mag_2 = _calculate_displacement_fields(q, grid)
-    d_initial = {
+    D_x, D_z, D_mag, D_mag_1, D_mag_2 = _calculate_displacement_fields(q, grid)
+    D_initial = {
         "x": x,
         "z": z,
-        "d_x": d_x,
-        "d_z": d_z,
-        "d_mag": d_mag,
-        "d_mag_1": d_mag_1,
-        "d_mag_2": d_mag_2,
+        "D_x": D_x,
+        "D_z": D_z,
+        "D_mag": D_mag,
+        "D_mag_1": D_mag_1,
+        "D_mag_2": D_mag_2,
         "r1": grid["r1_nd"],
         "q1": q[0],
     }
@@ -903,33 +905,33 @@ def calculate_equilibrium_fields(
     eps_par_eq = np.zeros_like(sigma)  # ε_xx : parallel to electrode
     eps_perp_eq = np.zeros_like(sigma)  # ε_zz : perpendicular to electrode
     eps_xz_eq = np.zeros_like(sigma)  # ε_xz : off-diagonal in (x,z)
-    field_dir_x = np.zeros_like(sigma)  # n_x = d_x/|D| (for plotting/quiver)
-    field_dir_z = np.zeros_like(sigma)  # n_z = d_z/|D|
+    field_dir_x = np.zeros_like(sigma)  # n_x = D_x/|D| (for plotting/quiver)
+    field_dir_z = np.zeros_like(sigma)  # n_z = D_z/|D|
 
     # Sort by displacement magnitude
-    d_mag_flat = d_mag.flatten()
-    d_sort_indices = np.argsort(d_mag_flat)
+    D_mag_flat = D_mag.flatten()
+    D_sort_indices = np.argsort(D_mag_flat)
 
     delta_phi_guess = 1e-5
     u_guess = 1e-10
 
     # Main calculation loop
     for i in tqdm(
-        range(len(d_sort_indices)), desc="Calculating field points", disable=not verbose
+        range(len(D_sort_indices)), desc="Calculating field points", disable=not verbose
     ):
         # Call the refactored helper (returns dict)
         res = calculate_equilibrium_fields_at_point(
             csts,
             bulk_volume_fractions,
-            d_initial,
-            d_sort_indices[i],
+            D_initial,
+            D_sort_indices[i],
             u_guess,
             delta_phi_guess,
             grid,
         )
 
         # Unpack results using keys
-        idx = d_sort_indices[i]
+        idx = D_sort_indices[i]
 
         chi_or_eq.flat[idx] = res["chi_or"]
         chi_el_eq.flat[idx] = res["chi_el"]
@@ -951,19 +953,19 @@ def calculate_equilibrium_fields(
         chi_or_par_eq.flat[idx] = chi_par
 
         # Local field direction from D (consistent with your current scalar constitutive assumption)
-        d_x_pt = float(d_initial["d_x"].flat[idx])
-        d_z_pt = float(d_initial["d_z"].flat[idx])
-        d_mag_point = float(np.hypot(d_x_pt, d_z_pt))
-        if d_mag_point > 1e-14:
-            field_dir_x.flat[idx] = d_x_pt / d_mag_point
-            field_dir_z.flat[idx] = d_z_pt / d_mag_point
+        D_x_pt = float(D_initial["D_x"].flat[idx])
+        D_z_pt = float(D_initial["D_z"].flat[idx])
+        D_mag_point = float(np.hypot(D_x_pt, D_z_pt))
+        if D_mag_point > 1e-14:
+            field_dir_x.flat[idx] = D_x_pt / D_mag_point
+            field_dir_z.flat[idx] = D_z_pt / D_mag_point
         else:
             field_dir_x.flat[idx] = 0.0
             field_dir_z.flat[idx] = 0.0
 
         # Epsilon tensor components in electrode basis
         exx, ezz, exz = eps_tensor_xz_from_chi(
-            d_x_pt, d_z_pt, res["chi_el"], chi_perp, chi_par
+            D_x_pt, D_z_pt, res["chi_el"], chi_perp, chi_par
         )
         eps_par_eq.flat[idx] = exx
         eps_perp_eq.flat[idx] = ezz
@@ -983,7 +985,7 @@ def calculate_equilibrium_fields(
             )
 
     # Vacuum correction
-    vac_corr = _calculate_vacuum_correction(q[0], q[1], a1, d_nd)
+    vac_corr = _calculate_vacuum_correction(q[0], q[1], a1, distance_to_electrode_nd)
     vac_corr_dim = vac_corr * csts["g_vac_coeff"]
 
     # Calculate solvation free energy
@@ -1007,8 +1009,8 @@ def calculate_equilibrium_fields(
         "eps_par_eq": eps_par_eq,  # ε_xx (parallel to electrode)
         "eps_perp_eq": eps_perp_eq,  # ε_zz (perpendicular to electrode)
         "eps_xz_eq": eps_xz_eq,  # ε_xz
-        "field_dir_x": field_dir_x,  # d_x/|D|
-        "field_dir_z": field_dir_z,  # d_z/|D|
+        "field_dir_x": field_dir_x,  # D_x/|D|
+        "field_dir_z": field_dir_z,  # D_z/|D|
     }
 
     return g_solv, grid, fields
@@ -1019,7 +1021,7 @@ def calculate_nonequilibrium_fields(
     initial_ion,
     final_ion,
     bulk_volume_fractions,
-    d,
+    distance_to_electrode,
     sigma_points=40,
     tau_points=40,
     image_charge_alpha: float = -1.0,
@@ -1052,11 +1054,15 @@ def calculate_nonequilibrium_fields(
 
     # Scaling
     grid = geometry.construct_bispherical_grid(
-        ions_reactant[0], ions_reactant[1], d, sigma_points, tau_points
+        ions_reactant[0],
+        ions_reactant[1],
+        distance_to_electrode,
+        sigma_points,
+        tau_points,
     )
     a_tilde = grid["parameters"]["a_tilde"]
     a1 = grid["parameters"]["a1"]
-    d_nd = grid["parameters"]["distance_nd"]
+    distance_to_electrode_nd = grid["parameters"]["distance_nd"]
     f = grid["parameters"]["f"]
 
     # Constants structure
@@ -1071,15 +1077,15 @@ def calculate_nonequilibrium_fields(
     z = grid["z_nd"]
 
     # Calculate displacement fields (Initial State / Reactant)
-    d_x, d_z, d_mag, d_mag_1, d_mag_2 = _calculate_displacement_fields(q, grid)
-    d_initial = {
+    D_x, D_z, D_mag, D_mag_1, D_mag_2 = _calculate_displacement_fields(q, grid)
+    D_initial = {
         "x": x,
         "z": z,
-        "d_x": d_x,
-        "d_z": d_z,
-        "d_mag": d_mag,
-        "d_mag_1": d_mag_1,
-        "d_mag_2": d_mag_2,
+        "D_x": D_x,
+        "D_z": D_z,
+        "D_mag": D_mag,
+        "D_mag_1": D_mag_1,
+        "D_mag_2": D_mag_2,
         "r1": grid["r1_nd"],
         "q1": q[0],
     }
@@ -1088,16 +1094,16 @@ def calculate_nonequilibrium_fields(
     qf = [ion.charge for ion in ions_product]
     csts["qf"] = np.array(qf)
 
-    d_x_final = (
+    D_x_final = (
         qf[0] / grid["r1_nd"] ** 2 * grid["cos1"]
         + qf[1] / grid["r2_nd"] ** 2 * grid["cos2"]
     )
-    d_z_final = (
+    D_z_final = (
         qf[0] / grid["r1_nd"] ** 2 * grid["sin1"]
         + qf[1] / grid["r2_nd"] ** 2 * grid["sin2"]
     )
 
-    d_final = {"d_x": d_x_final, "d_z": d_z_final}
+    D_final = {"D_x": D_x_final, "D_z": D_z_final}
 
     # Initialize arrays
     local_volume_fractions_grid = {
@@ -1120,24 +1126,24 @@ def calculate_nonequilibrium_fields(
     field_dir_z = np.zeros_like(sigma)
 
     # Sort by displacement magnitude
-    d_mag_flat = d_mag.flatten()
-    d_sort_indices = np.argsort(d_mag_flat)
+    D_mag_flat = D_mag.flatten()
+    D_sort_indices = np.argsort(D_mag_flat)
 
     delta_phi_guess = 1e-10
     u_guess = 1e-10
 
     # Main calculation loop
     for i in tqdm(
-        range(len(d_sort_indices)), desc="Calculating field points", disable=not verbose
+        range(len(D_sort_indices)), desc="Calculating field points", disable=not verbose
     ):
-        idx = d_sort_indices[i]
+        idx = D_sort_indices[i]
 
         # 1. Solve Equilibrium (Reactant State)
         # Note: We use the helper that now returns a dict
         res_eq = calculate_equilibrium_fields_at_point(
             csts,
             bulk_volume_fractions,
-            d_initial,
+            D_initial,
             idx,
             u_guess,
             delta_phi_guess,
@@ -1168,17 +1174,17 @@ def calculate_nonequilibrium_fields(
         )
         chi_or_par_eq.flat[idx] = chi_par
 
-        d_x_pt = float(d_initial["d_x"].flat[idx])
-        d_z_pt = float(d_initial["d_z"].flat[idx])
-        d_mag_point = float(np.hypot(d_x_pt, d_z_pt))
-        if d_mag_point > 1e-14:
-            field_dir_x.flat[idx] = d_x_pt / d_mag_point
-            field_dir_z.flat[idx] = d_z_pt / d_mag_point
+        D_x_pt = float(D_initial["D_x"].flat[idx])
+        D_z_pt = float(D_initial["D_z"].flat[idx])
+        D_mag_point = float(np.hypot(D_x_pt, D_z_pt))
+        if D_mag_point > 1e-14:
+            field_dir_x.flat[idx] = D_x_pt / D_mag_point
+            field_dir_z.flat[idx] = D_z_pt / D_mag_point
         else:
             field_dir_x.flat[idx] = 0.0
             field_dir_z.flat[idx] = 0.0
 
-        exx, ezz, exz = eps_tensor_xz_from_chi(d_x_pt, d_z_pt, chi_el, chi_or, chi_par)
+        exx, ezz, exz = eps_tensor_xz_from_chi(D_x_pt, D_z_pt, chi_el, chi_or, chi_par)
         eps_par_eq.flat[idx] = exx
         eps_perp_eq.flat[idx] = ezz
         eps_xz_eq.flat[idx] = exz
@@ -1192,8 +1198,8 @@ def calculate_nonequilibrium_fields(
         # 2. Solve Non-Equilibrium (Product State with Frozen Solvent)
         res_noneq = calculate_nonequilibrium_fields_at_point(
             csts,
-            d_initial,
-            d_final,
+            D_initial,
+            D_final,
             idx,
             chi_or,
             chi_el,
@@ -1209,7 +1215,9 @@ def calculate_nonequilibrium_fields(
         delta_phi_el.flat[idx] = res_noneq["delta_phi_el"]
 
     # Vacuum correction (using Product charge)
-    vac_corr = _calculate_vacuum_correction(qf[0], qf[1], a1, d_nd)
+    vac_corr = _calculate_vacuum_correction(
+        qf[0], qf[1], a1, distance_to_electrode_nd
+    )
     vac_corr_dim = vac_corr * csts["g_vac_coeff"]
 
     kcal_beta = csts["kcal_beta"]
@@ -1246,7 +1254,7 @@ def calculate_reorganization_energy(
     ion_reactant,
     ion_product,
     bulk_volume_fractions,
-    d,
+    distance_to_electrode,
     sigma_points=40,
     tau_points=40,
     image_charge_alpha: float = -1.0,
@@ -1270,7 +1278,7 @@ def calculate_reorganization_energy(
         noneq_ion,
         ion_product,
         bulk_volume_fractions,
-        d,
+        distance_to_electrode,
         sigma_points,
         tau_points,
         image_charge_alpha,
@@ -1284,7 +1292,7 @@ def calculate_reorganization_energy(
         solvents,
         ion_product,
         bulk_volume_fractions,
-        d,
+        distance_to_electrode,
         sigma_points,
         tau_points,
         image_charge_alpha,

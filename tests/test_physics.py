@@ -25,9 +25,11 @@ def test_volume_fractions_sum_to_one():
     solvent2 = components.Solvent("dmso")
     solvents = [solvent1, solvent2]
     volume_fractions = np.array([0.6, 0.5])  # Sum is 1.1, which is invalid
-    d = 10.0  # Arbitrary distance
+    distance_to_electrode = 10.0  # Arbitrary distance
     with pytest.raises(ValueError, match="Volume fractions must sum to 1."):
-        physics.calculate_equilibrium_fields(solvents, ion, volume_fractions, d)
+        physics.calculate_equilibrium_fields(
+            solvents, ion, volume_fractions, distance_to_electrode
+        )
 
 
 def test_surface_gamma_requires_length():

@@ -3,9 +3,9 @@
 Hardcoded tests for bispherical geometry calculations.
 
 Columns captured per case:
-    R1, R2, d (real units)
+    R1, R2, distance_to_electrode (real units)
     a_tilde
-    R1_nd, R2_nd, d_nd (non-dimensional)
+    R1_nd, R2_nd, distance_to_electrode_nd (non-dimensional)
     sigma1, sigma2, f
 
 Notes:
@@ -26,11 +26,11 @@ CASES = [
     dict(
         R1=1,
         R2=1,
-        d=5,
+        distance_to_electrode=5,
         a_tilde=1,
         R1_nd=1,
         R2_nd=1,
-        d_nd=5,
+        distance_to_electrode_nd=5,
         sigma1=2.292431669561,
         sigma2=-2.292431669561,
         f=4.898979486,
@@ -38,11 +38,11 @@ CASES = [
     dict(
         R1=0.92,
         R2=0.92,
-        d=2.5,
+        distance_to_electrode=2.5,
         a_tilde=0.92,
         R1_nd=1,
         R2_nd=1,
-        d_nd=2.717391304348,
+        distance_to_electrode_nd=2.717391304348,
         sigma1=1.657102075477,
         sigma2=-1.657102075477,
         f=2.526700517,
@@ -50,11 +50,11 @@ CASES = [
     dict(
         R1=0.785,
         R2=0.785,
-        d=10,
+        distance_to_electrode=10,
         a_tilde=0.785,
         R1_nd=1,
         R2_nd=1,
-        d_nd=12.738853503185,
+        distance_to_electrode_nd=12.738853503185,
         sigma1=3.236259700017,
         sigma2=-3.236259700017,
         f=12.69954285,
@@ -64,7 +64,10 @@ CASES = [
 
 # Pretty IDs in the pytest output
 def _idfn(case):
-    return f"R1={case['R1']} R2={case['R2']} d={case['d']}"
+    return (
+        f"R1={case['R1']} R2={case['R2']} "
+        f"distance_to_electrode={case['distance_to_electrode']}"
+    )
 
 
 # Tolerances
@@ -83,7 +86,7 @@ def test_calculate_a_tilde(case):
 @pytest.mark.parametrize("case", CASES, ids=_idfn)
 def test_bispherical_parameters(case):
     sigma1, sigma2, f = geometry.calculate_bispherical_parameters(
-        case["R1"], case["R2"], case["d"]
+        case["R1"], case["R2"], case["distance_to_electrode"]
     )
     assert np.isclose(sigma1, case["sigma1"], rtol=RTOL, atol=ATOL), (
         f"sigma1 mismatch: got {sigma1}, expected {case['sigma1']}"
@@ -101,7 +104,7 @@ def test_nondimensionalization(case):
     # Use the stored a_tilde snapshot for independence from the first test.
     R1_nd = case["R1"] / case["a_tilde"]
     R2_nd = case["R2"] / case["a_tilde"]
-    d_nd = case["d"] / case["a_tilde"]
+    distance_to_electrode_nd = case["distance_to_electrode"] / case["a_tilde"]
 
     assert np.isclose(R1_nd, case["R1_nd"], rtol=RTOL, atol=ATOL), (
         f"R1_nd mismatch: got {R1_nd}, expected {case['R1_nd']}"
@@ -109,8 +112,14 @@ def test_nondimensionalization(case):
     assert np.isclose(R2_nd, case["R2_nd"], rtol=RTOL, atol=ATOL), (
         f"R2_nd mismatch: got {R2_nd}, expected {case['R2_nd']}"
     )
-    assert np.isclose(d_nd, case["d_nd"], rtol=RTOL, atol=ATOL), (
-        f"d_nd mismatch: got {d_nd}, expected {case['d_nd']}"
+    assert np.isclose(
+        distance_to_electrode_nd,
+        case["distance_to_electrode_nd"],
+        rtol=RTOL,
+        atol=ATOL,
+    ), (
+        f"distance_to_electrode_nd mismatch: got {distance_to_electrode_nd}, "
+        f"expected {case['distance_to_electrode_nd']}"
     )
 
 
