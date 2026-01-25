@@ -18,65 +18,78 @@ SOLVENT_DATA = _load_yaml("solvents.yaml").get("solvents", {})
 ION_DATA = _load_yaml("ions.yaml").get("ions", {})
 
 
-def print_available_solvents(include_details: bool = False):
-    """List all available solvents in the library."""
-    title = "Available Solvents"
+def _print_catalog(
+    title,
+    data,
+    include_details,
+    *,
+    detail_title=None,
+    units_line=None,
+    separator_len=0,
+    detail_row=None,
+    detail_note=None,
+    trailing_note=None,
+):
     print(
-        title
-        + "\n"
-        + "=" * len(title)
-        + "\n"
-        + ", ".join(sorted(SOLVENT_DATA.keys()))
-        + "\n"
+        title + "\n" + "=" * len(title) + "\n" + ", ".join(sorted(data.keys())) + "\n"
     )
 
     if include_details:
-        subheader = "Detailed Solvent Properties"
-        print(subheader + "\n" + "=" * len(subheader))
-        print(
-            "Units: dipole_moment (Debye), molecular_volume (Å³), polarizability (Å³)"
-            + "\n"
-            + "-" * 80
-        )
-
-        for solvent in sorted(SOLVENT_DATA.keys()):
-            data = SOLVENT_DATA[solvent]
-            print(f"{solvent:<12} | ", end="")
-            print(f"dipole: {data['dipole_moment']:<6.3f} | ", end="")
-            print(f"volume: {data['molecular_volume']:<8.2f} | ", end="")
-            print(f"polarizability: {data['polarizability']:<8.3f}")
+        if detail_title:
+            print(detail_title + "\n" + "=" * len(detail_title))
+        if units_line is not None:
+            if separator_len:
+                print(units_line + "\n" + "-" * separator_len)
+            else:
+                print(units_line)
+        if detail_row:
+            for name in sorted(data.keys()):
+                detail_row(name, data[name])
         print()
-    print(
-        "Note: you can create custom solvents by passing properties as keyword arguments to the Solvent class.\nFor example: custom_solvent = Solvent(name='custom_solvent', dipole_moment=2.5, molecular_volume=50.0, polarizability=3.0)\n"
+        if detail_note:
+            print(detail_note)
+
+    if trailing_note:
+        print(trailing_note)
+
+
+def print_available_solvents(include_details: bool = False):
+    """List all available solvents in the library."""
+    def _row(name, data):
+        print(f"{name:<12} | ", end="")
+        print(f"dipole: {data['dipole_moment']:<6.3f} | ", end="")
+        print(f"volume: {data['molecular_volume']:<8.2f} | ", end="")
+        print(f"polarizability: {data['polarizability']:<8.3f}")
+
+    _print_catalog(
+        "Available Solvents",
+        SOLVENT_DATA,
+        include_details,
+        detail_title="Detailed Solvent Properties",
+        units_line="Units: dipole_moment (Debye), molecular_volume (Å³), polarizability (Å³)",
+        separator_len=80,
+        detail_row=_row,
+        trailing_note="Note: you can create custom solvents by passing properties as keyword arguments to the Solvent class.\nFor example: custom_solvent = Solvent(name='custom_solvent', dipole_moment=2.5, molecular_volume=50.0, polarizability=3.0)\n",
     )
 
 
 def print_available_ions(include_details: bool = False):
     """List all available ions in the library."""
-    title = "Available Ions"
-    print(
-        title
-        + "\n"
-        + "=" * len(title)
-        + "\n"
-        + ", ".join(sorted(ION_DATA.keys()))
-        + "\n"
+    def _row(name, data):
+        print(f"{name:<12} | ", end="")
+        print(f"charge: {data['charge']:<d} | ", end="")
+        print(f"radius: {data['radius']:.3f} Å")
+
+    _print_catalog(
+        "Available Ions",
+        ION_DATA,
+        include_details,
+        detail_title="Detailed Ion Properties",
+        units_line="Units: charge (e), radius (Å)",
+        separator_len=50,
+        detail_row=_row,
+        detail_note="Note: you can create custom ions by passing properties as keyword arguments to the Ion class.\nFor example: custom_ion = Ion(name='custom_ion', charge=1, radius=1.0)\n",
     )
-
-    if include_details:
-        subheader = "Detailed Ion Properties"
-        print(subheader + "\n" + "=" * len(subheader))
-        print("Units: charge (e), radius (Å)" + "\n" + "-" * 50)
-
-        for ion in sorted(ION_DATA.keys()):
-            data = ION_DATA[ion]
-            print(f"{ion:<12} | ", end="")  # Removed .title()
-            print(f"charge: {data['charge']:<d} | ", end="")
-            print(f"radius: {data['radius']:.3f} Å")
-        print()
-        print(
-            "Note: you can create custom ions by passing properties as keyword arguments to the Ion class.\nFor example: custom_ion = Ion(name='custom_ion', charge=1, radius=1.0)\n"
-        )
 
 
 class Solvent:
