@@ -222,17 +222,6 @@ def _norm_levels_ticks_from_data(
     return norm, levels, ticks, vmin, vmax, is_constant
 
 
-def _apply_plot_style() -> None:
-    _apply_plot_style()
-
-
-def _plot_contours(ax, triang, values, *, levels, cmap, norm):
-    V = np.asarray(values).ravel()
-    if np.isclose(np.max(V), np.min(V)):
-        return ax.tripcolor(triang, V, cmap=cmap, norm=norm, shading="flat")
-    return ax.tricontourf(triang, V, levels=levels, cmap=cmap, norm=norm)
-
-
 def plot_fields(
     grid: Dict[str, np.ndarray],
     field_values: Union[ArrayLike, Dict[str, ArrayLike]],
@@ -278,7 +267,8 @@ def plot_fields(
         Relative width of the colorbar column compared to each plot column.
         Typical range: 0.05–0.15 (bigger = thicker colorbar).
     """
-    _apply_plot_style()
+    rc("font", **{"family": "serif", "serif": ["Computer Modern"]})
+    rc("text", usetex=True)
     electrode_position = str(electrode_position).lower()
 
     electrode_height = _calculate_electrode_height(grid, show_image_charge)
@@ -390,7 +380,12 @@ def plot_fields(
                 V = mirrored_values[name]
             else:
                 V = np.asarray(field_values[name]).ravel()
-            _plot_contours(ax, triang, V, levels=levels, cmap=cmap, norm=norm)
+            is_const = np.isclose(np.max(V), np.min(V))
+
+            if is_const:
+                ax.tripcolor(triang, V, cmap=cmap, norm=norm, shading="flat")
+            else:
+                ax.tricontourf(triang, V, levels=levels, cmap=cmap, norm=norm)
 
             ax.set_title(str(name))
             ax.set_xlabel(xlabel)
@@ -445,7 +440,10 @@ def plot_fields(
             V, num_levels, fixed_range=fixed_range
         )
 
-        m = _plot_contours(ax, triang, V, levels=levels, cmap=cmap, norm=norm)
+        if is_constant:
+            m = ax.tripcolor(triang, V, cmap=cmap, norm=norm, shading="flat")
+        else:
+            m = ax.tricontourf(triang, V, levels=levels, cmap=cmap, norm=norm)
 
         cbar = fig.colorbar(m, ax=ax)
         cbar.set_ticks(ticks)
@@ -615,7 +613,8 @@ def plot_dielectric_anisotropy(
     -------
     fig : matplotlib.figure.Figure
     """
-    _apply_plot_style()
+    rc("font", **{"family": "serif", "serif": ["Computer Modern"]})
+    rc("text", usetex=True)
 
     # Use pre-computed anisotropy if available, otherwise compute
     if "eps_anisotropy" in fields:
@@ -635,7 +634,13 @@ def plot_dielectric_anisotropy(
     norm = colors.TwoSlopeNorm(vmin=-vmax, vcenter=0, vmax=vmax)
     levels = np.linspace(-vmax, vmax, num_levels)
 
-    _plot_contours(ax, triang, anisotropy, levels=levels, cmap=cmap, norm=norm)
+    V = anisotropy.ravel()
+    is_const = np.isclose(np.max(V), np.min(V))
+
+    if is_const:
+        ax.tripcolor(triang, V, cmap=cmap, norm=norm, shading="flat")
+    else:
+        ax.tricontourf(triang, V, levels=levels, cmap=cmap, norm=norm)
 
     sm = ScalarMappable(norm=norm, cmap=cmap)
     sm.set_array([])
