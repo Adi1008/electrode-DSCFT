@@ -1000,6 +1000,7 @@ def calculate_equilibrium_fields(
         "local_volume_fractions": local_volume_fractions_grid,
         "g_local": g_local,
         "delta_phi_eq": delta_phi_eq,
+        "p_or_eq": chi_or_eq * delta_phi_eq,
         "eps_eq": eps_eq,
         "eps_op_eq": eps_op_eq,
         "chi_or_eq": chi_or_eq,
@@ -1206,9 +1207,7 @@ def calculate_nonequilibrium_fields(
         delta_phi_el.flat[idx] = res_noneq["delta_phi_el"]
 
     # Vacuum correction (using Product charge)
-    vac_corr = _calculate_vacuum_correction(
-        qf[0], qf[1], a1, distance_to_electrode_nd
-    )
+    vac_corr = _calculate_vacuum_correction(qf[0], qf[1], a1, distance_to_electrode_nd)
     vac_corr_dim = vac_corr * csts["g_vac_coeff"]
 
     kcal_beta = csts["kcal_beta"]
@@ -1225,6 +1224,7 @@ def calculate_nonequilibrium_fields(
         "g_local": g_local,
         "delta_phi_eq": delta_phi_eq,
         "delta_phi_el": delta_phi_el,
+        "p_or_eq": chi_or_eq * delta_phi_eq,
         "eps_eq": eps_eq,
         "eps_op_eq": eps_op_eq,
         "chi_or_eq": chi_or_eq,
