@@ -53,12 +53,10 @@ def calculate_bispherical_parameters(
 
     # Calculate sigma bounds
     sigma1 = np.arccosh(
-        (distance_to_electrode_nd**2 + a1**2 - a2**2)
-        / (a1 * distance_to_electrode_nd)
+        (distance_to_electrode_nd**2 + a1**2 - a2**2) / (a1 * distance_to_electrode_nd)
     )
     sigma2 = -np.arccosh(
-        (distance_to_electrode_nd**2 - a1**2 + a2**2)
-        / (a2 * distance_to_electrode_nd)
+        (distance_to_electrode_nd**2 - a1**2 + a2**2) / (a2 * distance_to_electrode_nd)
     )
 
     # Calculate focal length

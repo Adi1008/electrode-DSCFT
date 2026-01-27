@@ -55,6 +55,7 @@ def _print_catalog(
 
 def print_available_solvents(include_details: bool = False):
     """List all available solvents in the library."""
+
     def _row(name, data):
         print(f"{name:<12} | ", end="")
         print(f"dipole: {data['dipole_moment']:<6.3f} | ", end="")
@@ -75,6 +76,7 @@ def print_available_solvents(include_details: bool = False):
 
 def print_available_ions(include_details: bool = False):
     """List all available ions in the library."""
+
     def _row(name, data):
         print(f"{name:<12} | ", end="")
         print(f"charge: {data['charge']:<d} | ", end="")
