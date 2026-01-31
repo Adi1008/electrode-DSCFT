@@ -24,3 +24,17 @@ dev = [
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "D"]
+ignore = [
+  "E501",
+  "D203",
+  "D213",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["electrode_DSCFT"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"

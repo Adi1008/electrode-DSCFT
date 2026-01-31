@@ -1,11 +1,11 @@
-# src/electrode_DSCFT/physics.py
+"""Physics utilities for electrode-DSCFT calculations."""
 
 import numpy as np
 from scipy.integrate import trapezoid
 from scipy.optimize import brentq
 from tqdm import tqdm
 
-from electrode_DSCFT import constants, geometry, components
+from electrode_DSCFT import components, constants, geometry
 
 EPSILON_0 = constants.EPSILON_0
 E = constants.E
@@ -13,9 +13,7 @@ DEFAULT_TEMP = constants.DEFAULT_TEMP
 
 
 def log_sinhc(x, eps: float = 1e-12):
-    """
-    Numerically-stable log(sinh(x)/x). Vectorized.
-    """
+    """Numerically-stable log(sinh(x)/x). Vectorized."""
     x = np.asarray(x, dtype=float)
     ax = np.abs(x)
     out = np.empty_like(x, dtype=float)
@@ -38,19 +36,14 @@ def log_sinhc(x, eps: float = 1e-12):
 
 
 def logsumexp(a):
-    """
-    More barebones version of scipy.special.logsumexp to speed up performance.
-    """
+    """More barebones version of scipy.special.logsumexp to speed up performance."""
     a = np.asarray(a, dtype=float)
     m = np.max(a)
     return m + np.log(np.sum(np.exp(a - m)))
 
 
 def exp_from_logs(log_terms):
-    """
-    Return normalized weights: exp(log_terms - logsumexp(log_terms)).
-    This guarantees the outputs sum to 1 exactly (within fp error).
-    """
+    """Make sure outputs sum to 1 exactly."""
     lse = logsumexp(log_terms)
     v = np.exp(log_terms - lse)
     return v, lse
@@ -74,9 +67,7 @@ def _clip_and_normalize_volume_fractions(
 
 
 def _surface_beta_u_at_ind(csts, grid, ind, eps: float = 1e-30):
-    """
-    Return per-solvent beta*U(z) at a grid index, or None if surface field is off.
-    """
+    """Return per-solvent beta*U(z) at a grid index, or None if surface field is off."""
     surface_gamma = csts.get("surface_gamma_kcal")
     surface_length = csts.get("surface_length_angstrom")
     kcal_beta = csts.get("kcal_beta")
@@ -98,8 +89,7 @@ def _surface_beta_u_at_ind(csts, grid, ind, eps: float = 1e-30):
 def _log_num_terms_equil(
     csts, bulk_volume_fractions, delta_phi, u, beta_u=None, eps: float = 1e-12
 ):
-    """
-    Build per-solvent log numerators (equilibrium path), mirroring original physics:
+    """Build per-solvent log numerators (equilibrium path).
 
     L_i(u) = log(phi_i)
            + log( sinh(mu_i * delta_phi) / (mu_i * delta_phi) )
@@ -127,8 +117,8 @@ def _log_num_terms_equil(
 
 
 def volume_fraction_constraint(u, csts, bulk_volume_fractions, delta_phi, beta_u=None):
-    """
-    Root function in u for the constraint sum_i v_i(u) = 1.
+    """Root function in u for the constraint sum_i v_i(u) = 1.
+
     We solve: logsumexp(L(u)) = 0, where L(u) are the per-solvent log numerators.
     """
     log_terms = _log_num_terms_equil(
@@ -140,9 +130,7 @@ def volume_fraction_constraint(u, csts, bulk_volume_fractions, delta_phi, beta_u
 def calculate_volume_fractions_from_u(
     u, csts, bulk_volume_fractions, delta_phi, beta_u=None
 ):
-    """
-    Given u, return solvent volume fractions v(u) (sum to 1, each in (0,1)).
-    """
+    """Given u, return solvent volume fractions v(u) (sum to 1, each in (0,1))."""
     log_terms = _log_num_terms_equil(
         csts, bulk_volume_fractions, delta_phi, u, beta_u=beta_u
     )
@@ -158,8 +146,8 @@ def solve_u_equil(
     u_left: float = -80.0,
     u_right: float = 80.0,
 ):
-    """
-    Robustly solve for u such that sum_i v_i(u) = 1 via logsumexp(L(u)) = 0.
+    """Robustly solve for u such that sum_i v_i(u) = 1 via logsumexp(L(u)) = 0.
+
     If a valid sign-changing bracket cannot be found, we:
       - scan the interval for any sign change and use it if found;
       - otherwise pick u* that minimizes |g(u)| and return v(u*), which is still
@@ -270,8 +258,7 @@ def _log_num_terms_noneq(
     beta_u=None,
     eps: float = 1e-12,
 ):
-    """
-    Non-equilibrium log numerators (separate orientational/electronic fields):
+    """Non-equilibrium log numerators (separate orientational/electronic fields).
 
     L_i = log(phi_i)
         + log( sinh(mu_i * delta_phi_orient) / (mu_i * delta_phi_orient) )
@@ -304,9 +291,9 @@ def _log_num_terms_noneq(
 def calculate_volume_fractions_from_u_non_eq(
     u_or_us, csts, bulk_volume_fractions, delta_phi_orient, delta_phi_elec, beta_u=None
 ):
-    """
-    Non-equilibrium volume fractions using the same (log-domain) structure as equilibrium,
-    just with separate delta_phi_orient and delta_phi_elec in the appropriate places.
+    """Non-equilibrium volume fractions.
+
+    Using the same (log-domain) structure as equilibrium, just with separate delta_phi_orient and delta_phi_elec in the appropriate places.
     """
     log_terms = _log_num_terms_noneq(
         csts,
@@ -323,8 +310,8 @@ def calculate_volume_fractions_from_u_non_eq(
 def solve_dp(
     csts, D_field, ind, local_volume_fractions, delta_phi_guess, eps: float = 1e-12
 ):
-    """
-    Solve h(dp) = dp - rhs(dp) = 0 with a robust bracket (brentq).
+    """Solve h(dp) = dp - rhs(dp) = 0 with a robust bracket (brentq).
+
     rhs(dp) = ||D|| / (1 + chi_el(v) + chi_or(v, dp))
     """
     D_x = float(D_field["D_x"].flat[ind])
@@ -403,8 +390,7 @@ def calculate_orientational_susceptibility_components(
     eps: float = 1e-12,
     small_x: float = 1e-4,
 ):
-    """
-    Return (chi_perp, chi_par) for the orientational response of Langevin dipoles.
+    """Return (chi_perp, chi_par) for the orientational response of Langevin dipoles.
 
     Your existing scalar chi_or corresponds to chi_perp = P/dp where
         P(dp) = Σ_i [ mu_ratio_pref_i * v_i * L(x_i) ] with x_i = mu_ratio_i * dp
@@ -459,9 +445,9 @@ def eps_tensor_xz_from_chi(
     chi_or_par: float,
     eps: float = 1e-14,
 ):
-    """
-    Build static epsilon components (x,z plane) assuming the orientational susceptibility
-    tensor is axisymmetric about the local field direction n = D/|D|:
+    """Build static epsilon components (x,z plane).
+
+    Assumes the orientational susceptibility tensor is axisymmetric about the local field direction n = D/|D|:
 
         chi_or,ij = chi_perp (δ_ij - n_i n_j) + chi_par n_i n_j
         eps_ij = δ_ij + chi_el δ_ij + chi_or,ij
@@ -499,7 +485,7 @@ def _screened_delta_phi(csts, D_field, ind, local_volume_fractions, delta_phi_gu
 
 
 def del_phi_diff_pair(csts, D_field, ind, local_volume_fractions, delta_phi_guess):
-    """Calculate displacement field difference for pair"""
+    """Calculate displacement field difference for pair."""
     delta_phi_final = _screened_delta_phi(
         csts, D_field, ind, local_volume_fractions, delta_phi_guess
     )
@@ -508,7 +494,7 @@ def del_phi_diff_pair(csts, D_field, ind, local_volume_fractions, delta_phi_gues
 
 
 def dp_DP(csts, D_field, ind, local_volume_fractions, delta_phi_guess):
-    """Calculate displacement field derivative"""
+    """Calculate displacement field derivative."""
     delta_phi_final = _screened_delta_phi(
         csts, D_field, ind, local_volume_fractions, delta_phi_guess
     )
@@ -517,7 +503,7 @@ def dp_DP(csts, D_field, ind, local_volume_fractions, delta_phi_guess):
 
 
 def dp_eq_mix(csts, D_field, ind, local_volume_fractions, delta_phi_guess):
-    """Calculate equilibrium displacement field"""
+    """Calculate equilibrium displacement field."""
     delta_phi_eq = _screened_delta_phi(
         csts, D_field, ind, local_volume_fractions, delta_phi_guess
     )
@@ -535,9 +521,7 @@ def calculate_equilibrium_fields_at_point(
     err_tol: float = 1e-8,
     eps: float = 1e-12,
 ):
-    """
-    Equilibrium point solve returning a labeled dictionary of results.
-    """
+    """Equilibrium point solve returning a labeled dictionary of results."""
     nsolv = len(bulk_volume_fractions)
 
     # Defaults (bulk-like) in case everything fails
@@ -651,9 +635,7 @@ def calculate_nonequilibrium_fields_at_point(
     bulk_volume_fractions,
     grid,
 ):
-    """
-    Calculate non-equilibrium field at a point for ion pair, returning a dictionary.
-    """
+    """Calculate non-equilibrium field at a point for ion pair, returning a dictionary."""
     # Calculate displacement fields
     # Note: delta_phi_orient is the equilibrium displacement of the reactant state (Reference)
     delta_phi_orient_x = -D_initial["D_x"].flat[ind] / (1 + chi_el + chi_or)
@@ -832,8 +814,7 @@ def calculate_equilibrium_fields(
     verbose=True,
     surface_length=None,
 ):
-    """Calculate equilibrium fields for ion pair"""
-
+    """Calculate equilibrium fields for ion pair."""
     _validate_volume_fractions(bulk_volume_fractions)
 
     image_charge = _make_image_charge(ion, image_charge_alpha)
@@ -915,9 +896,7 @@ def calculate_equilibrium_fields(
     u_guess = 1e-10
 
     # Main calculation loop
-    for i in tqdm(
-        range(len(D_sort_indices)), desc="Calculating field points", disable=not verbose
-    ):
+    for i in tqdm(range(len(D_sort_indices)), desc="Calculating", disable=not verbose):
         # Call the refactored helper (returns dict)
         res = calculate_equilibrium_fields_at_point(
             csts,
@@ -1029,8 +1008,7 @@ def calculate_nonequilibrium_fields(
     verbose=True,
     surface_length=None,
 ):
-    """Calculate nonequilibrium fields for ion pair"""
-
+    """Calculate nonequilibrium fields for ion pair."""
     _validate_volume_fractions(bulk_volume_fractions)
 
     initial_image_charge = _make_image_charge(initial_ion, image_charge_alpha)
@@ -1125,9 +1103,7 @@ def calculate_nonequilibrium_fields(
     u_guess = 1e-10
 
     # Main calculation loop
-    for i in tqdm(
-        range(len(D_sort_indices)), desc="Calculating field points", disable=not verbose
-    ):
+    for i in tqdm(range(len(D_sort_indices)), desc="Calculating", disable=not verbose):
         idx = D_sort_indices[i]
 
         # 1. Solve Equilibrium (Reactant State)
@@ -1253,8 +1229,7 @@ def calculate_reorganization_energy(
     verbose=True,
     surface_length=None,
 ):
-    """Calculate reorganization energy for charge transfer"""
-
+    """Calculate reorganization energy for charge transfer."""
     _validate_volume_fractions(bulk_volume_fractions)
 
     noneq_ion = components.Ion(
@@ -1317,8 +1292,7 @@ def calculate_g_curves(
     overpotential=0.0,
     surface_length=None,
 ):
-    """
-    Calculate free energy curves for reactant and product states along charge transfer reaction coordinate.
+    """Calculate free energy curves for reactant and product states along charge transfer reaction coordinate.
 
     The reaction coordinate (zeta) interpolates the ion charge from the initial
     (reactant) state to the final (product) state:
@@ -1375,8 +1349,8 @@ def calculate_g_curves(
     G_P(zeta) is computed by equilibrating the solvent to the intermediate charge q(zeta)
     while maintaining the final ion geometry, then evaluating the free energy with
     the actual final charges.
-    """
 
+    """
     _validate_volume_fractions(bulk_volume_fractions)
 
     # Calculate reference free energies (Equilibrium) - Unpack tuples
@@ -1411,13 +1385,7 @@ def calculate_g_curves(
     g_reactant = np.zeros(num_points)
     g_product = np.zeros(num_points)
 
-    for i, zeta in enumerate(
-        tqdm(
-            zeta_vals,
-            desc="Calculating free energy curves for each zeta",
-            disable=not verbose,
-        )
-    ):
+    for i, zeta in enumerate(tqdm(zeta_vals, desc="Calculating", disable=not verbose)):
         # Interpolate charge along reaction coordinate
         intermediate_charge = (
             initial_ion.charge + (final_ion.charge - initial_ion.charge) * zeta

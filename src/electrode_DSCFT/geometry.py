@@ -1,10 +1,12 @@
-import numpy as np
+"""Geometry utilities for bispherical coordinates in electrode-DSCFT."""
+
 from typing import Tuple
+
+import numpy as np
 
 
 def calculate_a_tilde(ion1_radius: float, ion2_radius: float) -> float:
-    """
-    Calculate the length scale for non-dimensionalization.
+    """Calculate the length scale for non-dimensionalization.
 
     Parameters
     ----------
@@ -17,6 +19,7 @@ def calculate_a_tilde(ion1_radius: float, ion2_radius: float) -> float:
     -------
     float
         Length scale a_tilde in Angstroms
+
     """
     return 2 * ion1_radius * ion2_radius / (ion1_radius + ion2_radius)
 
@@ -24,8 +27,7 @@ def calculate_a_tilde(ion1_radius: float, ion2_radius: float) -> float:
 def calculate_bispherical_parameters(
     ion1_radius: float, ion2_radius: float, distance: float
 ) -> Tuple[float, float, float]:
-    """
-    Calculate bispherical coordinate parameters.
+    """Calculate bispherical coordinate parameters.
 
     Parameters
     ----------
@@ -43,8 +45,8 @@ def calculate_bispherical_parameters(
         - sigma1: boundary parameter for ion 1
         - sigma2: boundary parameter for ion 2
         - f: focal length in dimensionless units
-    """
 
+    """
     # Non-dimensionalize
     a_tilde = calculate_a_tilde(ion1_radius, ion2_radius)
     a1 = ion1_radius / a_tilde
@@ -68,8 +70,7 @@ def calculate_bispherical_parameters(
 def construct_bispherical_grid(
     ion1, ion2, distance: float, sigma_points: int = 100, tau_points: int = 200
 ):
-    """
-    Construct a bispherical coordinate grid for two ions.
+    """Construct a bispherical coordinate grid for two ions.
 
     Parameters
     ----------
@@ -92,6 +93,7 @@ def construct_bispherical_grid(
         - x, z: Cartesian coordinate arrays in Angstroms
         - ion1_center_z, ion2_center_z: ion center positions in Angstroms
         - parameters: dict with a_tilde, sigma1, sigma2, f, etc.
+
     """
     ion1_radius = ion1.radius_si
     ion2_radius = ion2.radius_si

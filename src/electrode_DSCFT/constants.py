@@ -1,4 +1,4 @@
-"""Physical constants and unit conversions"""
+"""List of physical constants and unit conversions."""
 
 # Physical constants (SI units)
 EPSILON_0 = 8.854e-12  # F/m (vacuum permittivity)

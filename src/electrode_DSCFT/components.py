@@ -1,6 +1,9 @@
-import yaml
+"""Solvent and Ion classes with library lookup and custom properties."""
+
 from pathlib import Path
 from typing import Optional
+
+import yaml
 
 # Load data files once at module level
 _DATA_DIR = Path(__file__).parent / "data"
@@ -95,9 +98,10 @@ def print_available_ions(include_details: bool = False):
 
 
 class Solvent:
-    """Solvent with library lookup or custom properties"""
+    """Solvent with library lookup or custom properties."""
 
     def __init__(self, id: Optional[str] = None, **kwargs):
+        """Initialize Solvent either from library ID or custom properties."""
         surface_gamma = kwargs.get("surface_gamma", 0.0)
         surface_length = kwargs.get("surface_length", None)
         if id:
@@ -130,32 +134,32 @@ class Solvent:
 
     @property
     def dipole_moment_D(self):
-        """Dipole moment in Debye"""
+        """Dipole moment in Debye."""
         return self._dipole_moment
 
     @property
     def molecular_volume_A3(self):
-        """Volume in Å³"""
+        """Volume in Å³."""
         return self._molecular_volume
 
     @property
     def polarizability_A3(self):
-        """Polarizability in Å³"""
+        """Polarizability in Å³."""
         return self._polarizability
 
     @property
     def dipole_moment_si(self):
-        """Dipole moment in C*m"""
+        """Dipole moment in C*m."""
         return self._dipole_moment * 3.336e-30
 
     @property
     def molecular_volume_si(self):
-        """Volume in m^3"""
+        """Volume in m^3."""
         return self._molecular_volume * 1e-30
 
     @property
     def polarizability_si(self):
-        """Polarizability in F*m^2"""
+        """Polarizability in F*m^2."""
         return self._polarizability * 1e-39 / 8.988
 
     @property
@@ -165,10 +169,11 @@ class Solvent:
 
     @property
     def surface_length_angstrom(self) -> Optional[float]:
-        """Surface-field decay length in Angstroms."""
+        """Surface-field decay length in Å."""
         return self._surface_length_angstrom
 
     def __repr__(self):
+        """Return a string representation of the Solvent object."""
         return (
             f"Solvent(name='{self.name}', dipole_moment={self.dipole_moment_D} D, "
             f"molecular_volume={self.molecular_volume_A3} Å³, "
@@ -177,9 +182,10 @@ class Solvent:
 
 
 class Ion:
-    """Ion with library lookup or custom properties"""
+    """Ion with library lookup or custom properties."""
 
     def __init__(self, id: Optional[str] = None, **kwargs):
+        """Initialize Ion either from library ID or custom properties."""
         if id:
             # Load from library
             if id.lower() not in ION_DATA:
@@ -187,7 +193,7 @@ class Ion:
             data = ION_DATA[id.lower()]
             self._name = id.lower()
             self._charge = data["charge"]
-            self._radius = data["radius"]  # Angstroms
+            self._radius = data["radius"]  # Å
         else:
             # Custom ion
             self._name = kwargs.get("name", "custom")
@@ -201,18 +207,19 @@ class Ion:
 
     @property
     def radius_angstroms(self):
-        """Return the radius in angstroms"""
+        """Return the radius in Å."""
         return self._radius
 
     @property
     def radius_si(self):
-        """Return the radius in meters"""
+        """Return the radius in meters."""
         return self._radius * 1e-10
 
     @property
     def charge(self):
-        """Return the charge of the ion, in units of the elementary charge (i.e., +1, -1, +2, etc.)"""
+        """Return the charge of the ion, in units of the elementary charge (e.g., +1, -1, +2)."""
         return self._charge
 
     def __repr__(self):
+        """Return a string representation of the Ion object."""
         return f"Ion(name='{self.name}', charge={self.charge}, radius={self.radius_angstroms} Å)"

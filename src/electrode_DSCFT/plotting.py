@@ -1,14 +1,15 @@
-# src/electrode_DSCFT/plotting.py
+"""Plotting utilities for common electrode-DSCFT results."""
 
 from typing import Dict, Optional, Tuple, Union
+
+import matplotlib.gridspec as gridspec
 import matplotlib.pyplot as plt
 import matplotlib.tri as mtri
+import numpy as np
 from matplotlib import colors, rc
 from matplotlib.cm import ScalarMappable
-from matplotlib.patches import Ellipse
 from matplotlib.collections import PatchCollection
-import matplotlib.gridspec as gridspec
-import numpy as np
+from matplotlib.patches import Ellipse
 
 ArrayLike = Union[np.ndarray, "np.typing.NDArray[np.floating]"]
 
@@ -195,8 +196,8 @@ def _norm_levels_ticks_from_data(
     num_levels: int,
     fixed_range: Optional[Tuple[float, float]] = None,
 ) -> Tuple[colors.Normalize, np.ndarray, np.ndarray, float, float, bool]:
-    """
-    Compute a Normalize, levels, ticks for contouring and detect constant fields.
+    """Compute a Normalize, levels, ticks for contouring and detect constant fields.
+
     If `fixed_range` is provided (vmin, vmax), it is used directly (good for volume fractions 0..1).
     Returns: norm, levels, ticks, vmin, vmax, is_constant
     """
@@ -239,8 +240,7 @@ def plot_fields(
     panel_wspace: float = 0.20,
     cbar_width_ratio: float = 0.08,
 ) -> plt.Figure:
-    """
-    General-purpose plotter for fields on the bispherical grid.
+    """General-purpose plotter for fields on the bispherical grid.
 
     - If `field_values` is a dict of {name: array}, plots each field side by side with a shared colorbar.
       *Uses a GridSpec with an explicit colorbar column so the colorbar height matches the axes exactly.*
@@ -483,8 +483,8 @@ def plot_volume_fractions(
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """
-    Thin wrapper specialized for volume fractions ∈ [0,1].
+    """Thin wrapper specialized for volume fractions ∈ [0,1].
+
     Ensures a shared fixed color range (0,1) and robust behavior for constant fields.
     Set full=True to mirror the right-half grid to x<0 for a full view.
     Use electrode_position to rotate the view while keeping x_range/y_range in physical coords.
@@ -518,8 +518,7 @@ def plot_dielectric_tensor(
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """
-    Plot parallel and perpendicular dielectric constant components side by side.
+    """Plot parallel and perpendicular dielectric constant components side by side.
 
     Uses a shared colorbar scaled to the full range of both components.
 
@@ -548,6 +547,7 @@ def plot_dielectric_tensor(
     Returns
     -------
     fig : matplotlib.figure.Figure
+
     """
     tensor_fields = {
         r"$\varepsilon_{\parallel}$": fields["eps_par_eq"],
@@ -581,8 +581,7 @@ def plot_dielectric_anisotropy(
     quiver_spacing: int = 5,
     quiver_scale: float = 25,
 ) -> plt.Figure:
-    """
-    Plot dielectric anisotropy (ε_∥ - ε_⊥) with optional field direction arrows.
+    """Plot dielectric anisotropy (ε_∥ - ε_⊥) with optional field direction arrows.
 
     Positive values indicate preferential screening along the field direction.
     A diverging colormap centered at zero is used by default.
@@ -612,6 +611,7 @@ def plot_dielectric_anisotropy(
     Returns
     -------
     fig : matplotlib.figure.Figure
+
     """
     rc("font", **{"family": "serif", "serif": ["Computer Modern"]})
     rc("text", usetex=True)
@@ -697,8 +697,7 @@ def plot_dielectric_electrode_frame(
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """
-    Plot dielectric tensor components in the electrode reference frame.
+    """Plot dielectric tensor components in the electrode reference frame.
 
     Components are:
     - ε_zz: normal to electrode surface (along z)
@@ -732,6 +731,7 @@ def plot_dielectric_electrode_frame(
     Returns
     -------
     fig : matplotlib.figure.Figure
+
     """
     eps_par = fields["eps_par_eq"]
     eps_perp = fields["eps_perp_eq"]
@@ -781,8 +781,7 @@ def plot_dielectric_ellipses(
     mode: str = "field",
     use_cross_term: bool = True,
 ) -> plt.Figure:
-    """
-    Visualize dielectric tensor as ellipses.
+    """Visualize dielectric tensor as ellipses.
 
     Parameters
     ----------
@@ -799,6 +798,7 @@ def plot_dielectric_ellipses(
         If True and fields contains eps_xz_eq, use the 2x2 tensor eigenvectors/eigenvalues
         so ellipses reflect the principal axes of [[eps_xx, eps_xz],[eps_xz, eps_zz]].
         If False, ignore eps_xz_eq and align ellipses with x,z axes.
+
     """
     rc("font", **{"family": "serif", "serif": ["Computer Modern"]})
     rc("text", usetex=True)
@@ -939,8 +939,7 @@ def plot_susceptibility_tensor(
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """
-    Plot orientational susceptibility tensor components (χ^or_∥ and χ^or_⊥).
+    """Plot orientational susceptibility tensor components (χ^or_∥ and χ^or_⊥).
 
     This shows the anisotropic orientational response of dipoles to the electric field,
     separate from the isotropic electronic contribution.
@@ -967,6 +966,7 @@ def plot_susceptibility_tensor(
     Returns
     -------
     fig : matplotlib.figure.Figure
+
     """
     tensor_fields = {
         r"$\chi^{\mathrm{or}}_\parallel$": fields["chi_or_par_eq"],
