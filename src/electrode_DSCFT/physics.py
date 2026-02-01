@@ -1228,13 +1228,22 @@ def calculate_reorganization_energy(
     temperature: float = DEFAULT_TEMP,
     verbose=True,
     surface_length=None,
+    use_product_curve: bool = True,
 ):
-    """Calculate reorganization energy for charge transfer."""
+    """Calculate reorganization energy for charge transfer.
+
+    Set use_product_curve=False to compute on the reactant curve.
+    """
     _validate_volume_fractions(bulk_volume_fractions)
 
+    curve_ion = ion_product if use_product_curve else ion_reactant
+    frozen_charge = ion_reactant.charge if use_product_curve else ion_product.charge
+    final_ion = ion_product if use_product_curve else ion_reactant
+    eq_label = "G_P" if use_product_curve else "G_R"
+
     noneq_ion = components.Ion(
-        charge=ion_reactant.charge,
-        radius=ion_product.radius_angstroms,
+        charge=frozen_charge,
+        radius=curve_ion.radius_angstroms,
         name="noneq_ion",
     )
 
@@ -1242,7 +1251,7 @@ def calculate_reorganization_energy(
     g_noneq, _, _ = calculate_nonequilibrium_fields(
         solvents,
         noneq_ion,
-        ion_product,
+        final_ion,
         bulk_volume_fractions,
         distance_to_electrode,
         sigma_points,
@@ -1253,10 +1262,10 @@ def calculate_reorganization_energy(
         surface_length=surface_length,
     )
 
-    # Unpack tuple return: (g_product, grid, fields)
-    g_product, _, _ = calculate_equilibrium_fields(
+    # Unpack tuple return: (g_eq, grid, fields)
+    g_eq, _, _ = calculate_equilibrium_fields(
         solvents,
-        ion_product,
+        curve_ion,
         bulk_volume_fractions,
         distance_to_electrode,
         sigma_points,
@@ -1267,13 +1276,13 @@ def calculate_reorganization_energy(
         surface_length=surface_length,
     )
 
-    lambda_reorg = g_noneq - g_product
+    lambda_reorg = g_noneq - g_eq
     if verbose:
         print(f"G_N = {g_noneq} kcal/mol")
-        print(f"G_P = {g_product} kcal/mol")
+        print(f"{eq_label} = {g_eq} kcal/mol")
         print(f"lambda = {lambda_reorg} kcal/mol")
 
-    return lambda_reorg, g_noneq, g_product
+    return lambda_reorg, g_noneq, g_eq
 
 
 def calculate_g_curves(
