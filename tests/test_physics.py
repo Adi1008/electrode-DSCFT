@@ -121,7 +121,7 @@ def test_calculate_equilibrium_solvation_energy(
 
 
 @pytest.mark.parametrize(
-    "initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_alpha, expected",
+    "initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_alpha, use_product_curve, expected",
     [
         (
             "li1",
@@ -132,6 +132,7 @@ def test_calculate_equilibrium_solvation_energy(
             50,
             50,
             -1.0,
+            True,
             33.89725727234333,
         ),
         (
@@ -143,6 +144,7 @@ def test_calculate_equilibrium_solvation_energy(
             50,
             50,
             -1.0,
+            True,
             37.99113873082109,
         ),
         (
@@ -154,6 +156,7 @@ def test_calculate_equilibrium_solvation_energy(
             50,
             50,
             0.0,
+            True,
             39.88584344196977,
         ),
     ],
@@ -167,6 +170,7 @@ def test_calculate_reorganization_energy(
     sigma_points,
     tau_points,
     image_charge_alpha,
+    use_product_curve,
     expected,
 ):
     ionR = components.Ion(initial_ion_name)
@@ -182,6 +186,7 @@ def test_calculate_reorganization_energy(
         tau_points=tau_points,
         image_charge_alpha=image_charge_alpha,
         verbose=False,
+        use_product_curve=use_product_curve,
     )
     assert np.isclose(lambda_reorg, expected)
 
