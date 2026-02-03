@@ -31,7 +31,7 @@ def log_sinhc(x, eps: float = 1e-12):
     # mid-range
     mid = ~(small | large)
     xm = x[mid]
-    out[mid] = np.log(np.sinh(xm) / np.clip(xm, eps, None))
+    out[mid] = np.log(np.sinh(xm) / np.maximum(np.abs(xm), eps))
     return out
 
 
@@ -659,21 +659,17 @@ def calculate_nonequilibrium_fields_at_point(
 
     for i in range(len(u_solvent)):
         if bulk_volume_fractions[i] == 0 or local_volume_fractions[i] == 0:
-            u_solvent[i] = 0
-        elif delta_phi_scaled[i] > 10:
-            # Large argument approximation
-            u_solvent[i] = (
-                alpha_term[i]
-                - np.log(local_volume_fractions[i] / bulk_volume_fractions[i])
-                - np.log(delta_phi_scaled[i])
-                - np.log(2)
-                + delta_phi_scaled[i]
-            )
-        else:
-            u_solvent[i] = alpha_term[i] - np.log(
-                (local_volume_fractions[i] / bulk_volume_fractions[i])
-                * (delta_phi_scaled[i] / np.sinh(delta_phi_scaled[i]))
-            )
+            u_solvent[i] = 0.0
+            continue
+
+        x = float(delta_phi_scaled[i])  # may be 0
+        # u_i = alpha_term_i - log(local/bulk) - log(x/sinh x)
+        #     = alpha_term_i - log(local/bulk) + log(sinh(x)/x)
+        u_solvent[i] = (
+            float(alpha_term[i])
+            - np.log(float(local_volume_fractions[i]) / float(bulk_volume_fractions[i]))
+            + float(log_sinhc(x))
+        )
 
     # Free energy density components
     # g_local: The non-equilibrium free energy density
