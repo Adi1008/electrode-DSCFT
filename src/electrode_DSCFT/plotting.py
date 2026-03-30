@@ -1,6 +1,6 @@
 """Plotting utilities for common electrode-DSCFT results."""
 
-from typing import Dict, Optional, Tuple, Union
+from typing import Any, Dict, Mapping, Optional, Tuple, Union
 
 import matplotlib.gridspec as gridspec
 import matplotlib.pyplot as plt
@@ -11,7 +11,33 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.collections import PatchCollection
 from matplotlib.patches import Ellipse
 
+from electrode_DSCFT.results import SolvationResult
+
 ArrayLike = Union[np.ndarray, "np.typing.NDArray[np.floating]"]
+GridLike = Mapping[str, Any]
+
+
+def _resolve_plot_data(
+    result_or_grid: Union[SolvationResult, GridLike],
+    field_values,
+    *,
+    use_volume_fractions: bool = False,
+):
+    """Resolve plotting inputs from either a result object or raw grid/data pairs."""
+    if isinstance(result_or_grid, SolvationResult):
+        if field_values is None:
+            field_values = (
+                result_or_grid.volume_fractions
+                if use_volume_fractions
+                else result_or_grid.fields
+            )
+        return result_or_grid.grid, field_values
+
+    if field_values is None:
+        source = "volume fractions" if use_volume_fractions else "field values"
+        raise TypeError(f"{source} must be provided when not passing a SolvationResult")
+
+    return result_or_grid, field_values
 
 
 def _calculate_electrode_height(
@@ -471,8 +497,8 @@ def plot_fields(
 
 
 def plot_volume_fractions(
-    grid: Dict[str, np.ndarray],
-    field_values: Union[ArrayLike, Dict[str, ArrayLike]],
+    result_or_grid: Union[SolvationResult, GridLike],
+    field_values: Optional[Union[ArrayLike, Dict[str, ArrayLike]]] = None,
     title: Optional[str] = None,
     cmap: str = "viridis",
     num_levels: int = 200,
@@ -489,6 +515,9 @@ def plot_volume_fractions(
     Set full=True to mirror the right-half grid to x<0 for a full view.
     Use electrode_position to rotate the view while keeping x_range/y_range in physical coords.
     """
+    grid, field_values = _resolve_plot_data(
+        result_or_grid, field_values, use_volume_fractions=True
+    )
     return plot_fields(
         grid,
         field_values,
@@ -506,8 +535,8 @@ def plot_volume_fractions(
 
 
 def plot_dielectric_tensor(
-    grid: Dict[str, np.ndarray],
-    fields: Dict[str, np.ndarray],
+    result_or_grid: Union[SolvationResult, GridLike],
+    fields: Optional[Dict[str, np.ndarray]] = None,
     *,
     cmap: str = "viridis",
     num_levels: int = 200,
@@ -549,6 +578,7 @@ def plot_dielectric_tensor(
     fig : matplotlib.figure.Figure
 
     """
+    grid, fields = _resolve_plot_data(result_or_grid, fields)
     tensor_fields = {
         r"$\varepsilon_{\parallel}$": fields["eps_par_eq"],
         r"$\varepsilon_{\perp}$": fields["eps_perp_eq"],
@@ -569,8 +599,8 @@ def plot_dielectric_tensor(
 
 
 def plot_dielectric_anisotropy(
-    grid: Dict[str, np.ndarray],
-    fields: Dict[str, np.ndarray],
+    result_or_grid: Union[SolvationResult, GridLike],
+    fields: Optional[Dict[str, np.ndarray]] = None,
     *,
     cmap: str = "RdBu_r",
     num_levels: int = 200,
@@ -613,6 +643,7 @@ def plot_dielectric_anisotropy(
     fig : matplotlib.figure.Figure
 
     """
+    grid, fields = _resolve_plot_data(result_or_grid, fields)
     rc("font", **{"family": "serif", "serif": ["Computer Modern"]})
     rc("text", usetex=True)
 
@@ -685,8 +716,8 @@ def plot_dielectric_anisotropy(
 
 
 def plot_dielectric_electrode_frame(
-    grid: Dict[str, np.ndarray],
-    fields: Dict[str, np.ndarray],
+    result_or_grid: Union[SolvationResult, GridLike],
+    fields: Optional[Dict[str, np.ndarray]] = None,
     *,
     cmap: str = "viridis",
     num_levels: int = 200,
@@ -733,6 +764,7 @@ def plot_dielectric_electrode_frame(
     fig : matplotlib.figure.Figure
 
     """
+    grid, fields = _resolve_plot_data(result_or_grid, fields)
     eps_par = fields["eps_par_eq"]
     eps_perp = fields["eps_perp_eq"]
     dir_z = fields["field_dir_z"]  # cos(θ) where θ is angle from z-axis
@@ -768,8 +800,8 @@ def plot_dielectric_electrode_frame(
 
 
 def plot_dielectric_ellipses(
-    grid: Dict[str, np.ndarray],
-    fields: Dict[str, np.ndarray],
+    result_or_grid: Union[SolvationResult, GridLike],
+    fields: Optional[Dict[str, np.ndarray]] = None,
     *,
     spacing: int = 8,
     scale: float = 0.3,
@@ -800,6 +832,7 @@ def plot_dielectric_ellipses(
         If False, ignore eps_xz_eq and align ellipses with x,z axes.
 
     """
+    grid, fields = _resolve_plot_data(result_or_grid, fields)
     rc("font", **{"family": "serif", "serif": ["Computer Modern"]})
     rc("text", usetex=True)
 
@@ -928,8 +961,8 @@ def plot_dielectric_ellipses(
 
 
 def plot_susceptibility_tensor(
-    grid: Dict[str, np.ndarray],
-    fields: Dict[str, np.ndarray],
+    result_or_grid: Union[SolvationResult, GridLike],
+    fields: Optional[Dict[str, np.ndarray]] = None,
     *,
     cmap: str = "plasma",
     num_levels: int = 200,
@@ -968,6 +1001,7 @@ def plot_susceptibility_tensor(
     fig : matplotlib.figure.Figure
 
     """
+    grid, fields = _resolve_plot_data(result_or_grid, fields)
     tensor_fields = {
         r"$\chi^{\mathrm{or}}_\parallel$": fields["chi_or_par_eq"],
         r"$\chi^{\mathrm{or}}_\perp$": fields["chi_or_eq"],

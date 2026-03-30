@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from electrode_DSCFT import physics, components
+from electrode_DSCFT import SolvationResult, components, physics
 
 
 @pytest.mark.parametrize(
@@ -107,7 +107,7 @@ def test_calculate_equilibrium_solvation_energy(
 ):
     ion = components.Ion(ion_name)
     solvents = [components.Solvent(s) for s in solvent_names]
-    G_solv, _, _ = physics.calculate_equilibrium_fields(
+    result = physics.calculate_equilibrium_fields(
         solvents,
         ion,
         volume_fractions,
@@ -117,7 +117,31 @@ def test_calculate_equilibrium_solvation_energy(
         image_charge_alpha=image_charge_alpha,
         verbose=False,
     )
-    assert np.isclose(G_solv, expected)
+    assert isinstance(result, SolvationResult)
+    assert result.kind == "equilibrium"
+    assert np.isclose(result.energy_kcal_mol, expected)
+    assert set(result.volume_fractions) == {solvent.name for solvent in solvents}
+    assert "eps_eq" in result.fields
+
+
+def test_calculate_nonequilibrium_fields_returns_result():
+    """Non-equilibrium solver returns the standardized result object."""
+    result = physics.calculate_nonequilibrium_fields(
+        solvents=[components.Solvent("water")],
+        initial_ion=components.Ion("li1"),
+        final_ion=components.Ion("li0"),
+        bulk_volume_fractions=[1.0],
+        distance_to_electrode=3.0,
+        sigma_points=10,
+        tau_points=10,
+        image_charge_alpha=0.0,
+        verbose=False,
+    )
+
+    assert isinstance(result, SolvationResult)
+    assert result.kind == "nonequilibrium"
+    assert "delta_phi_el" in result.fields
+    assert "water" in result.volume_fractions
 
 
 @pytest.mark.parametrize(
