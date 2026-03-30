@@ -6,6 +6,7 @@ from scipy.optimize import brentq
 from tqdm import tqdm
 
 from electrode_DSCFT import components, constants, geometry
+from electrode_DSCFT.results import SolvationResult
 
 EPSILON_0 = constants.EPSILON_0
 E = constants.E
@@ -972,7 +973,6 @@ def calculate_equilibrium_fields(
     ) / kcal_beta
 
     fields = {
-        "local_volume_fractions": local_volume_fractions_grid,
         "g_local": g_local,
         "delta_phi_eq": delta_phi_eq,
         "p_or_eq": chi_or_eq * delta_phi_eq,
@@ -988,7 +988,22 @@ def calculate_equilibrium_fields(
         "field_dir_z": field_dir_z,  # D_z/|D|
     }
 
-    return g_solv, grid, fields
+    return SolvationResult(
+        kind="equilibrium",
+        energy_kcal_mol=float(g_solv),
+        grid=grid,
+        fields=fields,
+        volume_fractions=local_volume_fractions_grid,
+        metadata={
+            "solvents": tuple(solvents),
+            "ion": ion,
+            "bulk_volume_fractions": np.asarray(bulk_volume_fractions, dtype=float),
+            "distance_to_electrode": float(distance_to_electrode),
+            "temperature": float(temperature),
+            "image_charge_alpha": float(image_charge_alpha),
+            "surface_length": surface_length,
+        },
+    )
 
 
 def calculate_nonequilibrium_fields(
@@ -1192,7 +1207,6 @@ def calculate_nonequilibrium_fields(
 
     # Pack fields into dictionary
     fields = {
-        "local_volume_fractions": local_volume_fractions_grid,
         "g_local": g_local,
         "delta_phi_eq": delta_phi_eq,
         "delta_phi_el": delta_phi_el,
@@ -1209,7 +1223,23 @@ def calculate_nonequilibrium_fields(
         "field_dir_z": field_dir_z,
     }
 
-    return g_noneq, grid, fields
+    return SolvationResult(
+        kind="nonequilibrium",
+        energy_kcal_mol=float(g_noneq),
+        grid=grid,
+        fields=fields,
+        volume_fractions=local_volume_fractions_grid,
+        metadata={
+            "solvents": tuple(solvents),
+            "initial_ion": initial_ion,
+            "final_ion": final_ion,
+            "bulk_volume_fractions": np.asarray(bulk_volume_fractions, dtype=float),
+            "distance_to_electrode": float(distance_to_electrode),
+            "temperature": float(temperature),
+            "image_charge_alpha": float(image_charge_alpha),
+            "surface_length": surface_length,
+        },
+    )
 
 
 def calculate_reorganization_energy(
@@ -1243,8 +1273,7 @@ def calculate_reorganization_energy(
         name="noneq_ion",
     )
 
-    # Unpack tuple return: (g_noneq, grid, fields)
-    g_noneq, _, _ = calculate_nonequilibrium_fields(
+    noneq_result = calculate_nonequilibrium_fields(
         solvents,
         noneq_ion,
         final_ion,
@@ -1257,9 +1286,9 @@ def calculate_reorganization_energy(
         verbose=verbose,
         surface_length=surface_length,
     )
+    g_noneq = noneq_result.energy_kcal_mol
 
-    # Unpack tuple return: (g_eq, grid, fields)
-    g_eq, _, _ = calculate_equilibrium_fields(
+    eq_result = calculate_equilibrium_fields(
         solvents,
         curve_ion,
         bulk_volume_fractions,
@@ -1271,6 +1300,7 @@ def calculate_reorganization_energy(
         verbose=verbose,
         surface_length=surface_length,
     )
+    g_eq = eq_result.energy_kcal_mol
 
     lambda_reorg = g_noneq - g_eq
     if verbose:
@@ -1358,8 +1388,8 @@ def calculate_g_curves(
     """
     _validate_volume_fractions(bulk_volume_fractions)
 
-    # Calculate reference free energies (Equilibrium) - Unpack tuples
-    g_reactant_ref, _, _ = calculate_equilibrium_fields(
+    # Calculate reference free energies (Equilibrium)
+    g_reactant_ref = calculate_equilibrium_fields(
         solvents,
         initial_ion,
         bulk_volume_fractions,
@@ -1370,9 +1400,9 @@ def calculate_g_curves(
         temperature=temperature,
         verbose=False,
         surface_length=surface_length,
-    )
+    ).energy_kcal_mol
 
-    g_product_ref, _, _ = calculate_equilibrium_fields(
+    g_product_ref = calculate_equilibrium_fields(
         solvents,
         final_ion,
         bulk_volume_fractions,
@@ -1383,7 +1413,7 @@ def calculate_g_curves(
         temperature=temperature,
         verbose=False,
         surface_length=surface_length,
-    )
+    ).energy_kcal_mol
 
     # Initialize reaction coordinate and free energy arrays
     zeta_vals = np.linspace(zeta_range[0], zeta_range[1], num_points, endpoint=True)
@@ -1407,8 +1437,7 @@ def calculate_g_curves(
         )
 
         # G_R: Reactant surface (initial geometry, equilibrated to intermediate charge)
-        # Unpack tuple from non-equilibrium calculation
-        g_reactant_value, _, _ = calculate_nonequilibrium_fields(
+        g_reactant_value = calculate_nonequilibrium_fields(
             solvents,
             intermediate_ion_R,
             initial_ion,
@@ -1420,12 +1449,11 @@ def calculate_g_curves(
             temperature=temperature,
             verbose=False,
             surface_length=surface_length,
-        )
+        ).energy_kcal_mol
         g_reactant[i] = g_reactant_value - g_reactant_ref
 
         # G_P: Product surface (final geometry, equilibrated to intermediate charge)
-        # Unpack tuple from non-equilibrium calculation
-        g_product_value, _, _ = calculate_nonequilibrium_fields(
+        g_product_value = calculate_nonequilibrium_fields(
             solvents,
             intermediate_ion_P,
             final_ion,
@@ -1437,7 +1465,7 @@ def calculate_g_curves(
             temperature=temperature,
             verbose=False,
             surface_length=surface_length,
-        )
+        ).energy_kcal_mol
         g_product[i] = g_product_value - g_product_ref
 
     # Apply overpotential shift
