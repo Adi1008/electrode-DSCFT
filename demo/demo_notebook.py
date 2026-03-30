@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.19.4"
+__generated_with = "0.20.4"
 app = marimo.App(width="medium")
 
 
@@ -9,6 +9,7 @@ def _():
     from electrode_DSCFT import physics, components, plotting
     import matplotlib.pyplot as plt
     import numpy as np
+
     return components, physics, plotting, plt
 
 
@@ -51,29 +52,23 @@ def _(
     solvents,
     volume_fractions,
 ):
-    G_solv, grid, fields = physics.calculate_equilibrium_fields(solvents, ion_R, volume_fractions, distance_to_electrode, sigma_points=SIGMA_POINTS, tau_points=TAU_POINTS)
-    return fields, grid
+    equilibrium_result = physics.calculate_equilibrium_fields(
+        solvents,
+        ion_R,
+        volume_fractions,
+        distance_to_electrode,
+        sigma_points=SIGMA_POINTS,
+        tau_points=TAU_POINTS,
+    )
+    return (equilibrium_result,)
 
 
 @app.cell
-def _(fields, grid, plotting, plt):
+def _(equilibrium_result, plotting, plt):
     volume_fraction_fig = plotting.plot_volume_fractions(
-        grid=grid,
-        field_values=fields["volume_fractions"],
+        equilibrium_result,
         cmap="viridis",
-        show_image_charge=False)
-
-    plt.show()
-    return
-
-
-@app.cell
-def _(fields, grid, plotting, plt):
-    dielectric_constant_fig = plotting.plot_fields(
-        grid=grid,
-        field_values=fields["epsEq"],
-        cmap="viridis",
-        title=r"$\varepsilon$"
+        show_image_charge=False,
     )
 
     plt.show()
@@ -81,10 +76,34 @@ def _(fields, grid, plotting, plt):
 
 
 @app.cell
-def _(fields, grid, plotting, plt):
+def _(equilibrium_result, plotting, plt):
+    water_volume_fraction_fig = plotting.plot_volume_fractions(
+        equilibrium_result.grid,
+        equilibrium_result.volume_fraction("water"),
+        cmap="viridis",
+        show_image_charge=False,
+    )
+    plt.show()
+    return
+
+
+@app.cell
+def _(equilibrium_result, plotting, plt):
+    dielectric_constant_fig = plotting.plot_fields(
+        grid=equilibrium_result.grid,
+        field_values=equilibrium_result.fields["eps_eq"],
+        cmap="viridis",
+        title=r"$\varepsilon$",
+    )
+
+    plt.show()
+    return
+
+
+@app.cell
+def _(equilibrium_result, plotting, plt):
     dielectric_anisotropy_fig = plotting.plot_dielectric_anisotropy(
-        grid=grid,
-        fields=fields,
+        equilibrium_result,
         cmap="RdBu",
         show_field_direction=True,
         quiver_spacing=8,
@@ -106,7 +125,15 @@ def _(
     solvents,
     volume_fractions,
 ):
-    reorganization_energy, G_N, G_P = physics.calculate_reorganization_energy(solvents, ion_R, ion_P, volume_fractions, distance_to_electrode, sigma_points=SIGMA_POINTS, tau_points=TAU_POINTS)
+    reorganization_energy, g_noneq, g_eq = physics.calculate_reorganization_energy(
+        solvents,
+        ion_R,
+        ion_P,
+        volume_fractions,
+        distance_to_electrode,
+        sigma_points=SIGMA_POINTS,
+        tau_points=TAU_POINTS,
+    )
     return
 
 

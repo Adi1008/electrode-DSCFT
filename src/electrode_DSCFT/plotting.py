@@ -706,7 +706,7 @@ def plot_dielectric_anisotropy(
 
     ax.set_xlabel(r"$x$ [$\mathrm{\AA}$]")
     ax.set_ylabel(r"$z$ [$\mathrm{\AA}$]")
-    ax.set_title(r"$\Delta\varepsilon = \varepsilon_{\parallel} - \varepsilon_{\perp}$")
+    ax.set_title(r"$\Delta \varepsilon = \varepsilon_{\parallel} - \varepsilon_{\perp}$")
 
     _setup_axes_bounds(ax, x_range, y_range, electrode_height)
     _add_ions(ax, grid, show_image_charge)
