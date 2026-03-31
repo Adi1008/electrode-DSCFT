@@ -18,6 +18,12 @@ ArrayLike = Union[np.ndarray, "np.typing.NDArray[np.floating]"]
 GridLike = Mapping[str, Any]
 
 
+def _is_result_like(value: object) -> bool:
+    return isinstance(value, SolvationResult) or all(
+        hasattr(value, attr) for attr in ("grid", "fields", "volume_fractions")
+    )
+
+
 def _resolve_plot_data(
     result_or_grid: Union[SolvationResult, GridLike],
     field_values,
@@ -25,7 +31,7 @@ def _resolve_plot_data(
     use_volume_fractions: bool = False,
 ):
     """Resolve plotting inputs from either a result object or raw grid/data pairs."""
-    if isinstance(result_or_grid, SolvationResult):
+    if _is_result_like(result_or_grid):
         if field_values is None:
             field_values = (
                 result_or_grid.volume_fractions
@@ -355,19 +361,28 @@ def _draw_scalar_panel(
 
 
 def _plot_named_fields_from_result(
-    result_or_grid: Union[SolvationResult, GridLike],
-    fields: Optional[Dict[str, np.ndarray]],
+    result: SolvationResult,
     named_fields: Union[
         Mapping[str, str], Callable[[Dict[str, np.ndarray]], Dict[str, np.ndarray]]
     ],
+    show_field_direction: bool = False,
+    quiver_spacing: int = 5,
+    quiver_scale: float = 25,
     **plot_kwargs,
 ) -> plt.Figure:
-    grid, fields = _resolve_plot_data(result_or_grid, fields)
+    fields = result.fields
     if isinstance(named_fields, Mapping):
         named_fields = {label: fields[key] for label, key in named_fields.items()}
     else:
         named_fields = named_fields(fields)
-    return plot_fields(grid, named_fields, **plot_kwargs)
+    return plot_fields(
+        result,
+        named_fields,
+        show_field_direction=show_field_direction,
+        quiver_spacing=quiver_spacing,
+        quiver_scale=quiver_scale,
+        **plot_kwargs,
+    )
 
 
 def _compute_dielectric_anisotropy(fields: Dict[str, np.ndarray]) -> np.ndarray:
@@ -381,9 +396,57 @@ def _apply_symmetric_colorbar_ticks(
         fig.axes[-1].set_yticks(np.linspace(*value_range, num_ticks))
 
 
-def plot_fields(
+def _add_field_direction_quiver(
+    ax,
     grid: Dict[str, np.ndarray],
-    field_values: Union[ArrayLike, Mapping[str, ArrayLike]],
+    field_direction: Optional[Mapping[str, ArrayLike]],
+    *,
+    show_field_direction: bool,
+    quiver_spacing: int,
+    quiver_scale: float,
+    full: bool,
+    electrode_position: str,
+):
+    if not show_field_direction:
+        return
+    if field_direction is None:
+        raise ValueError(
+            "field_direction must be provided when show_field_direction=True; "
+            "pass a mapping containing 'field_dir_x' and 'field_dir_z' "
+            "(for example, equilibrium_result.fields)."
+        )
+    if "field_dir_x" not in field_direction or "field_dir_z" not in field_direction:
+        raise ValueError(
+            "field_direction must contain 'field_dir_x' and 'field_dir_z' when "
+            "show_field_direction=True."
+        )
+
+    xlim = ax.get_xlim()
+    ylim = ax.get_ylim()
+    x_sub, z_sub, fx, fz = _prepare_field_direction_quiver(
+        grid,
+        field_direction,
+        quiver_spacing=quiver_spacing,
+        full=full,
+        electrode_position=electrode_position,
+    )
+    ax.quiver(
+        x_sub,
+        z_sub,
+        fx,
+        fz,
+        color="black",
+        alpha=0.5,
+        scale=quiver_scale,
+        width=0.003,
+    )
+    ax.set_xlim(xlim)
+    ax.set_ylim(ylim)
+
+
+def plot_fields(
+    result: SolvationResult,
+    field_values: Optional[Union[ArrayLike, Mapping[str, ArrayLike]]] = None,
     *,
     title: Optional[str] = None,
     cmap: str = "viridis",
@@ -392,6 +455,9 @@ def plot_fields(
     y_range: Optional[Tuple[float, float]] = None,
     colorbar_label: Optional[str] = None,
     show_image_charge: bool = False,
+    show_field_direction: bool = False,
+    quiver_spacing: int = 5,
+    quiver_scale: float = 25,
     full: bool = False,
     electrode_position: str = "bottom",
     fixed_range: Optional[Tuple[float, float]] = None,
@@ -400,10 +466,16 @@ def plot_fields(
 ) -> plt.Figure:
     """Plot one field or a named mapping of fields on the bispherical grid.
 
+    The first argument is a result object; its grid is used internally.
     Mappings are shown side by side with a shared colorbar. Use `fixed_range`
-    to pin the color scale, `full=True` to mirror the right-half grid, and
-    `electrode_position` to rotate the rendered view.
+    to pin the color scale, `full=True` to mirror the right-half grid,
+    `electrode_position` to rotate the rendered view, and
+    `show_field_direction=True` to overlay quivers from `result.fields`.
     """
+    grid = result.grid
+    field_values = result.fields if field_values is None else field_values
+    field_direction = result.fields
+
     rc("font", **{"family": "serif", "serif": ["Computer Modern"]})
     rc("text", usetex=True)
     electrode_position = str(electrode_position).lower()
@@ -500,6 +572,16 @@ def plot_fields(
             _add_ions(
                 ax, grid, show_image_charge, electrode_position=electrode_position
             )
+            _add_field_direction_quiver(
+                ax,
+                grid,
+                field_direction,
+                show_field_direction=show_field_direction,
+                quiver_spacing=quiver_spacing,
+                quiver_scale=quiver_scale,
+                full=full,
+                electrode_position=electrode_position,
+            )
 
         sm = ScalarMappable(norm=norm, cmap=cmap)
         sm.set_array([])
@@ -532,6 +614,16 @@ def plot_fields(
         electrode_position=electrode_position,
     )
     _add_ions(ax, grid, show_image_charge, electrode_position=electrode_position)
+    _add_field_direction_quiver(
+        ax,
+        grid,
+        field_direction,
+        show_field_direction=show_field_direction,
+        quiver_spacing=quiver_spacing,
+        quiver_scale=quiver_scale,
+        full=full,
+        electrode_position=electrode_position,
+    )
     if title:
         ax.set_title(title)
     fig.tight_layout()
@@ -539,8 +631,8 @@ def plot_fields(
 
 
 def plot_volume_fractions(
-    grid: GridLike,
-    volume_fraction_values: Union[ArrayLike, Mapping[str, ArrayLike]],
+    result: SolvationResult,
+    volume_fraction_values: Optional[Union[ArrayLike, Mapping[str, ArrayLike]]] = None,
     title: Optional[str] = None,
     cmap: str = "viridis",
     num_levels: int = 200,
@@ -548,12 +640,21 @@ def plot_volume_fractions(
     y_range: Optional[Tuple[float, float]] = None,
     colorbar_label: Optional[str] = None,
     show_image_charge: bool = False,
+    show_field_direction: bool = False,
+    quiver_spacing: int = 5,
+    quiver_scale: float = 25,
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """Plot one or more volume-fraction fields with a fixed [0, 1] color scale."""
+    """Plot one or more volume-fraction fields from a result object."""
+    volume_fraction_values = (
+        result.volume_fractions
+        if volume_fraction_values is None
+        else volume_fraction_values
+    )
+
     return plot_fields(
-        grid,
+        result,
         volume_fraction_values,
         title=title,
         cmap=cmap,
@@ -562,6 +663,9 @@ def plot_volume_fractions(
         y_range=y_range,
         colorbar_label=colorbar_label,
         show_image_charge=show_image_charge,
+        show_field_direction=show_field_direction,
+        quiver_spacing=quiver_spacing,
+        quiver_scale=quiver_scale,
         full=full,
         electrode_position=electrode_position,
         fixed_range=(0.0, 1.0),
@@ -569,26 +673,30 @@ def plot_volume_fractions(
 
 
 def plot_dielectric_tensor(
-    result_or_grid: Union[SolvationResult, GridLike],
-    fields: Optional[Dict[str, np.ndarray]] = None,
+    result: SolvationResult,
     *,
     cmap: str = "viridis",
     num_levels: int = 200,
     x_range: Optional[Tuple[float, float]] = None,
     y_range: Optional[Tuple[float, float]] = None,
     show_image_charge: bool = False,
+    show_field_direction: bool = False,
+    quiver_spacing: int = 5,
+    quiver_scale: float = 25,
     colorbar_label: Optional[str] = None,
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
     """Plot the field-aligned dielectric components, $\\varepsilon_\\parallel$ and $\\varepsilon_\\perp$."""
     return _plot_named_fields_from_result(
-        result_or_grid,
-        fields,
+        result,
         {
             r"$\varepsilon_{\parallel}$": "eps_par_eq",
             r"$\varepsilon_{\perp}$": "eps_perp_eq",
         },
+        show_field_direction=show_field_direction,
+        quiver_spacing=quiver_spacing,
+        quiver_scale=quiver_scale,
         cmap=cmap,
         num_levels=num_levels,
         x_range=x_range,
@@ -601,8 +709,7 @@ def plot_dielectric_tensor(
 
 
 def plot_dielectric_anisotropy(
-    result_or_grid: Union[SolvationResult, GridLike],
-    fields: Optional[Dict[str, np.ndarray]] = None,
+    result: SolvationResult,
     *,
     cmap: str = "RdBu_r",
     num_levels: int = 200,
@@ -620,12 +727,12 @@ def plot_dielectric_anisotropy(
     electrode_position: str = "bottom",
 ) -> plt.Figure:
     """Plot $\\Delta\\varepsilon = \\varepsilon_\\parallel - \\varepsilon_\\perp$ with optional field-direction arrows."""
-    grid, fields = _resolve_plot_data(result_or_grid, fields)
+    fields = result.fields
     anisotropy = _compute_dielectric_anisotropy(fields)
     anisotropy_range = _symmetric_fixed_range(anisotropy)
 
     fig = plot_fields(
-        grid,
+        result,
         anisotropy,
         title=title,
         cmap=cmap,
@@ -634,56 +741,35 @@ def plot_dielectric_anisotropy(
         y_range=y_range,
         colorbar_label=colorbar_label,
         show_image_charge=show_image_charge,
+        show_field_direction=show_field_direction,
+        quiver_spacing=quiver_spacing,
+        quiver_scale=quiver_scale,
         full=full,
         electrode_position=electrode_position,
         fixed_range=anisotropy_range,
     )
-    ax = fig.axes[0]
     _apply_symmetric_colorbar_ticks(fig, anisotropy_range)
-
-    if show_field_direction and "field_dir_x" in fields and "field_dir_z" in fields:
-        xlim = ax.get_xlim()
-        ylim = ax.get_ylim()
-        x_sub, z_sub, fx, fz = _prepare_field_direction_quiver(
-            grid,
-            fields,
-            quiver_spacing=quiver_spacing,
-            full=full,
-            electrode_position=electrode_position,
-        )
-
-        ax.quiver(
-            x_sub,
-            z_sub,
-            fx,
-            fz,
-            color="black",
-            alpha=0.5,
-            scale=quiver_scale,
-            width=0.003,
-        )
-        ax.set_xlim(xlim)
-        ax.set_ylim(ylim)
     return fig
 
 
 def plot_dielectric_electrode_frame(
-    result_or_grid: Union[SolvationResult, GridLike],
-    fields: Optional[Dict[str, np.ndarray]] = None,
+    result: SolvationResult,
     *,
     cmap: str = "viridis",
     num_levels: int = 200,
     x_range: Optional[Tuple[float, float]] = None,
     y_range: Optional[Tuple[float, float]] = None,
     show_image_charge: bool = False,
+    show_field_direction: bool = False,
+    quiver_spacing: int = 5,
+    quiver_scale: float = 25,
     colorbar_label: Optional[str] = None,
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
     """Plot the dielectric tensor rotated into the electrode frame, as normal and parallel components."""
     return _plot_named_fields_from_result(
-        result_or_grid,
-        fields,
+        result,
         lambda f: {
             r"$\varepsilon_{\perp}$ (normal)": f["eps_par_eq"] * f["field_dir_z"] ** 2
             + f["eps_perp_eq"] * f["field_dir_x"] ** 2,
@@ -691,6 +777,9 @@ def plot_dielectric_electrode_frame(
             * f["field_dir_x"] ** 2
             + f["eps_perp_eq"] * f["field_dir_z"] ** 2,
         },
+        show_field_direction=show_field_direction,
+        quiver_spacing=quiver_spacing,
+        quiver_scale=quiver_scale,
         title="Dielectric Tensor in Electrode Frame",
         cmap=cmap,
         num_levels=num_levels,

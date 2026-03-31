@@ -5,6 +5,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from matplotlib.quiver import Quiver
 
 from electrode_DSCFT import SolvationResult
 from electrode_DSCFT import plotting
@@ -13,6 +14,10 @@ from electrode_DSCFT import plotting
 @pytest.fixture(autouse=True)
 def _disable_tex(monkeypatch):
     monkeypatch.setattr(plotting, "rc", lambda *args, **kwargs: None)
+
+
+def _has_quiver(ax):
+    return any(isinstance(artist, Quiver) for artist in ax.collections)
 
 
 @pytest.fixture
@@ -85,9 +90,7 @@ def test_volume_fraction_alias_matches_accessor(sample_result):
 
 
 def test_plot_volume_fractions_all_solvents(sample_result):
-    fig = plotting.plot_volume_fractions(
-        sample_result.grid, sample_result.volume_fractions
-    )
+    fig = plotting.plot_volume_fractions(sample_result, sample_result.volume_fractions)
 
     assert len(fig.axes) == 4
     assert [ax.get_title() for ax in fig.axes[:-1]] == ["water", "meoh", "mecn"]
@@ -95,9 +98,7 @@ def test_plot_volume_fractions_all_solvents(sample_result):
 
 
 def test_plot_volume_fractions_single_solvent(sample_result):
-    fig = plotting.plot_volume_fractions(
-        sample_result.grid, sample_result.volume_fractions("water")
-    )
+    fig = plotting.plot_volume_fractions(sample_result, sample_result.volume_fractions("water"))
 
     assert len(fig.axes) == 2
     assert fig.axes[0].get_title() == ""
@@ -106,7 +107,7 @@ def test_plot_volume_fractions_single_solvent(sample_result):
 
 def test_plot_volume_fractions_subset_preserves_order(sample_result):
     fig = plotting.plot_volume_fractions(
-        sample_result.grid,
+        sample_result,
         sample_result.volume_fractions(["mecn", "water"]),
     )
 
@@ -115,17 +116,16 @@ def test_plot_volume_fractions_subset_preserves_order(sample_result):
     plt.close(fig)
 
 
-def test_plot_volume_fractions_result_only_call_is_unsupported(sample_result):
-    with pytest.raises(TypeError):
-        plotting.plot_volume_fractions(sample_result)
+def test_plot_volume_fractions_result_only_call_defaults_to_all(sample_result):
+    fig = plotting.plot_volume_fractions(sample_result)
+
+    assert len(fig.axes) == 4
+    assert [ax.get_title() for ax in fig.axes[:-1]] == ["water", "meoh", "mecn"]
+    plt.close(fig)
 
 
 def test_plot_fields_single_array_returns_plot_and_colorbar(sample_result):
-    fig = plotting.plot_fields(
-        sample_result.grid,
-        sample_result.fields["eps_par_eq"],
-        title="Dielectric",
-    )
+    fig = plotting.plot_fields(sample_result, sample_result.fields["eps_par_eq"], title="Dielectric")
 
     assert len(fig.axes) == 2
     assert fig.axes[0].get_title() == "Dielectric"
@@ -134,7 +134,7 @@ def test_plot_fields_single_array_returns_plot_and_colorbar(sample_result):
 
 def test_plot_fields_mapping_returns_shared_colorbar(sample_result):
     fig = plotting.plot_fields(
-        sample_result.grid,
+        sample_result,
         {
             "parallel": sample_result.fields["eps_par_eq"],
             "perpendicular": sample_result.fields["eps_perp_eq"],
@@ -148,7 +148,7 @@ def test_plot_fields_mapping_returns_shared_colorbar(sample_result):
 
 def test_plot_fields_full_left_preserves_expected_bounds(sample_result):
     fig = plotting.plot_fields(
-        sample_result.grid,
+        sample_result,
         sample_result.fields["eps_par_eq"],
         full=True,
         electrode_position="left",
@@ -156,6 +156,44 @@ def test_plot_fields_full_left_preserves_expected_bounds(sample_result):
 
     np.testing.assert_allclose(fig.axes[0].get_xlim(), (-2.0, 10.0))
     np.testing.assert_allclose(fig.axes[0].get_ylim(), (-6.0, 6.0))
+    plt.close(fig)
+
+
+def test_plot_fields_can_overlay_field_direction(sample_result):
+    fig = plotting.plot_fields(
+        sample_result,
+        sample_result.fields["eps_par_eq"],
+        show_field_direction=True,
+        quiver_spacing=1,
+    )
+
+    assert _has_quiver(fig.axes[0])
+    np.testing.assert_allclose(fig.axes[0].get_xlim(), (0.0, 6.0))
+    np.testing.assert_allclose(fig.axes[0].get_ylim(), (-2.0, 10.0))
+    plt.close(fig)
+
+
+def test_plot_fields_result_input_can_overlay_field_direction(sample_result):
+    fig = plotting.plot_fields(
+        sample_result,
+        sample_result.fields["eps_par_eq"],
+        show_field_direction=True,
+        quiver_spacing=1,
+    )
+
+    assert _has_quiver(fig.axes[0])
+    plt.close(fig)
+
+
+def test_plot_volume_fractions_can_overlay_field_direction(sample_result):
+    fig = plotting.plot_volume_fractions(
+        sample_result,
+        sample_result.volume_fractions("water"),
+        show_field_direction=True,
+        quiver_spacing=1,
+    )
+
+    assert _has_quiver(fig.axes[0])
     plt.close(fig)
 
 
@@ -167,6 +205,18 @@ def test_plot_dielectric_tensor_titles(sample_result):
         r"$\varepsilon_{\parallel}$",
         r"$\varepsilon_{\perp}$",
     ]
+    plt.close(fig)
+
+
+def test_plot_dielectric_tensor_can_overlay_field_direction(sample_result):
+    fig = plotting.plot_dielectric_tensor(
+        sample_result,
+        show_field_direction=True,
+        quiver_spacing=1,
+    )
+
+    assert _has_quiver(fig.axes[0])
+    assert _has_quiver(fig.axes[1])
     plt.close(fig)
 
 

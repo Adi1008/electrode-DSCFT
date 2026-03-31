@@ -66,8 +66,7 @@ def _(
 @app.cell
 def _(equilibrium_result, plotting, plt):
     volume_fraction_fig = plotting.plot_volume_fractions(
-        equilibrium_result.grid,
-        equilibrium_result.volume_fractions,
+        equilibrium_result,
         cmap="viridis",
         show_image_charge=False,
     )
@@ -79,10 +78,11 @@ def _(equilibrium_result, plotting, plt):
 @app.cell
 def _(equilibrium_result, plotting, plt):
     water_volume_fraction_fig = plotting.plot_volume_fractions(
-        equilibrium_result.grid,
+        equilibrium_result,
         equilibrium_result.volume_fractions("water"),
         cmap="viridis",
         show_image_charge=False,
+        show_field_direction=True,
     )
     plt.show()
     return
@@ -91,7 +91,7 @@ def _(equilibrium_result, plotting, plt):
 @app.cell
 def _(equilibrium_result, plotting, plt):
     selected_volume_fraction_fig = plotting.plot_volume_fractions(
-        equilibrium_result.grid,
+        equilibrium_result,
         equilibrium_result.volume_fractions(["water", "meoh"]),
         cmap="viridis",
         show_image_charge=False,
@@ -103,8 +103,8 @@ def _(equilibrium_result, plotting, plt):
 @app.cell
 def _(equilibrium_result, plotting, plt):
     dielectric_constant_fig = plotting.plot_fields(
-        grid=equilibrium_result.grid,
-        field_values=equilibrium_result.fields["eps_eq"],
+        equilibrium_result,
+        equilibrium_result.fields["eps_eq"],
         cmap="viridis",
         title=r"$\varepsilon$",
     )

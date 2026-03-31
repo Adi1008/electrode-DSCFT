@@ -110,8 +110,8 @@ equilibrium_result = physics.calculate_equilibrium_fields(
 
 # Plot dielectric constant
 fig = plotting.plot_fields(
-    grid=equilibrium_result.grid,
-    field_values=equilibrium_result.fields["eps_eq"],
+    equilibrium_result,
+    equilibrium_result.fields["eps_eq"],
     title="Static Dielectric Constant",
     colorbar_label=r'$\varepsilon$',
     show_image_charge=True
@@ -127,15 +127,15 @@ fig2.savefig("dielectric_anisotropy.png", dpi=300, bbox_inches='tight')
 
 # Plot all, one, or a selected subset of local volume fractions
 vf_all = plotting.plot_volume_fractions(
-    equilibrium_result.grid,
-    equilibrium_result.volume_fractions,
+    equilibrium_result,
 )
 vf_water = plotting.plot_volume_fractions(
-    equilibrium_result.grid,
+    equilibrium_result,
     equilibrium_result.volume_fractions("water"),
+    show_field_direction=True,
 )
 vf_subset = plotting.plot_volume_fractions(
-    equilibrium_result.grid,
+    equilibrium_result,
     equilibrium_result.volume_fractions(["water", "meoh"]),
 )
 ```
