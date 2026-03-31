@@ -33,11 +33,24 @@ def sample_result():
         "meoh": np.full((3, 3), 0.35, dtype=float),
         "mecn": np.full((3, 3), 0.25, dtype=float),
     }
+    field_dir_x = np.array(
+        [[0.0, 0.3, 0.6], [0.0, 0.3, 0.6], [0.0, 0.3, 0.6]], dtype=float
+    )
+    fields = {
+        "eps_par_eq": np.array(
+            [[3.0, 3.2, 3.4], [3.1, 3.3, 3.5], [3.2, 3.4, 3.6]], dtype=float
+        ),
+        "eps_perp_eq": np.array(
+            [[1.5, 1.6, 1.7], [1.4, 1.5, 1.6], [1.3, 1.4, 1.5]], dtype=float
+        ),
+        "field_dir_x": field_dir_x,
+        "field_dir_z": np.sqrt(1.0 - field_dir_x**2),
+    }
     return SolvationResult(
         kind="equilibrium",
         energy_kcal_mol=0.0,
         grid=grid,
-        fields={},
+        fields=fields,
         volume_fractions=volume_fractions,
     )
 
@@ -105,3 +118,83 @@ def test_plot_volume_fractions_subset_preserves_order(sample_result):
 def test_plot_volume_fractions_result_only_call_is_unsupported(sample_result):
     with pytest.raises(TypeError):
         plotting.plot_volume_fractions(sample_result)
+
+
+def test_plot_fields_single_array_returns_plot_and_colorbar(sample_result):
+    fig = plotting.plot_fields(
+        sample_result.grid,
+        sample_result.fields["eps_par_eq"],
+        title="Dielectric",
+    )
+
+    assert len(fig.axes) == 2
+    assert fig.axes[0].get_title() == "Dielectric"
+    plt.close(fig)
+
+
+def test_plot_fields_mapping_returns_shared_colorbar(sample_result):
+    fig = plotting.plot_fields(
+        sample_result.grid,
+        {
+            "parallel": sample_result.fields["eps_par_eq"],
+            "perpendicular": sample_result.fields["eps_perp_eq"],
+        },
+    )
+
+    assert len(fig.axes) == 3
+    assert [ax.get_title() for ax in fig.axes[:-1]] == ["parallel", "perpendicular"]
+    plt.close(fig)
+
+
+def test_plot_fields_full_left_preserves_expected_bounds(sample_result):
+    fig = plotting.plot_fields(
+        sample_result.grid,
+        sample_result.fields["eps_par_eq"],
+        full=True,
+        electrode_position="left",
+    )
+
+    np.testing.assert_allclose(fig.axes[0].get_xlim(), (-2.0, 10.0))
+    np.testing.assert_allclose(fig.axes[0].get_ylim(), (-6.0, 6.0))
+    plt.close(fig)
+
+
+def test_plot_dielectric_tensor_titles(sample_result):
+    fig = plotting.plot_dielectric_tensor(sample_result)
+
+    assert len(fig.axes) == 3
+    assert [ax.get_title() for ax in fig.axes[:-1]] == [
+        r"$\varepsilon_{\parallel}$",
+        r"$\varepsilon_{\perp}$",
+    ]
+    plt.close(fig)
+
+
+def test_plot_dielectric_anisotropy_uses_symmetric_ticks_and_keeps_bounds(
+    sample_result,
+):
+    fig = plotting.plot_dielectric_anisotropy(
+        sample_result,
+        show_field_direction=True,
+        quiver_spacing=1,
+    )
+    ticks = fig.axes[-1].get_yticks()
+
+    assert len(fig.axes) == 2
+    assert len(ticks) == 7
+    np.testing.assert_allclose(ticks, -ticks[::-1])
+    np.testing.assert_allclose(fig.axes[0].get_xlim(), (0.0, 6.0))
+    np.testing.assert_allclose(fig.axes[0].get_ylim(), (-2.0, 10.0))
+    plt.close(fig)
+
+
+def test_plot_dielectric_electrode_frame_titles_and_colorbar(sample_result):
+    fig = plotting.plot_dielectric_electrode_frame(sample_result)
+
+    assert len(fig.axes) == 3
+    assert [ax.get_title() for ax in fig.axes[:-1]] == [
+        r"$\varepsilon_{\perp}$ (normal)",
+        r"$\varepsilon_{\parallel}$ (parallel)",
+    ]
+    assert fig.axes[-1].get_ylabel() == r"$\varepsilon$"
+    plt.close(fig)

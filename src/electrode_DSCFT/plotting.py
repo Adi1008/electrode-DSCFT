@@ -1,7 +1,7 @@
 """Plotting utilities for common electrode-DSCFT results."""
 
 from collections.abc import Mapping
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 import matplotlib.gridspec as gridspec
 import matplotlib.pyplot as plt
@@ -298,6 +298,89 @@ def _norm_levels_ticks_from_data(
     return norm, levels, ticks, vmin, vmax, is_constant
 
 
+def _normalize_field_panels(
+    field_values: Union[ArrayLike, Mapping[str, ArrayLike]]
+) -> Tuple[list[Tuple[Optional[str], ArrayLike]], bool]:
+    if isinstance(field_values, Mapping):
+        return list(field_values.items()), True
+    return [(None, field_values)], False
+
+
+def _prepare_panel_values(
+    panels: list[Tuple[Optional[str], ArrayLike]],
+    *,
+    full: bool,
+    mirror_mask: Optional[np.ndarray],
+    single_flip_sign: bool = False,
+) -> list[Tuple[Optional[str], np.ndarray]]:
+    prepared = []
+    for name, values in panels:
+        flip_sign = single_flip_sign if name is None else _should_flip_sign_for_key(name)
+        prepared.append(
+            (
+                name,
+                _mirror_values(values, mirror_mask, flip_sign=flip_sign)
+                if full
+                else np.asarray(values).ravel(),
+            )
+        )
+    return prepared
+
+
+def _shared_color_scale(
+    panels: list[Tuple[Optional[str], np.ndarray]],
+    num_levels: int,
+    fixed_range: Optional[Tuple[float, float]],
+) -> Tuple[colors.Normalize, np.ndarray, np.ndarray]:
+    norm, levels, ticks, *_ = _norm_levels_ticks_from_data(
+        np.concatenate([values for _, values in panels]),
+        num_levels,
+        fixed_range=fixed_range,
+    )
+    return norm, levels, ticks
+
+
+def _draw_scalar_panel(
+    ax,
+    triang: mtri.Triangulation,
+    values: np.ndarray,
+    *,
+    cmap: str,
+    norm: colors.Normalize,
+    levels: np.ndarray,
+):
+    if np.isclose(np.max(values), np.min(values)):
+        return ax.tripcolor(triang, values, cmap=cmap, norm=norm, shading="flat")
+    return ax.tricontourf(triang, values, levels=levels, cmap=cmap, norm=norm)
+
+
+def _plot_named_fields_from_result(
+    result_or_grid: Union[SolvationResult, GridLike],
+    fields: Optional[Dict[str, np.ndarray]],
+    named_fields: Union[
+        Mapping[str, str], Callable[[Dict[str, np.ndarray]], Dict[str, np.ndarray]]
+    ],
+    **plot_kwargs,
+) -> plt.Figure:
+    grid, fields = _resolve_plot_data(result_or_grid, fields)
+    if isinstance(named_fields, Mapping):
+        named_fields = {label: fields[key] for label, key in named_fields.items()}
+    else:
+        named_fields = named_fields(fields)
+    return plot_fields(grid, named_fields, **plot_kwargs)
+
+
+def _compute_dielectric_anisotropy(fields: Dict[str, np.ndarray]) -> np.ndarray:
+    return fields.get("eps_anisotropy", fields["eps_par_eq"] - fields["eps_perp_eq"])
+
+
+def _apply_symmetric_colorbar_ticks(
+    fig: plt.Figure, value_range: Tuple[float, float], num_ticks: int = 7
+):
+    if len(fig.axes) > 1:
+        fig.axes[-1].set_yticks(np.linspace(*value_range, num_ticks))
+
+
 def plot_fields(
     grid: Dict[str, np.ndarray],
     field_values: Union[ArrayLike, Mapping[str, ArrayLike]],
@@ -315,47 +398,20 @@ def plot_fields(
     panel_wspace: float = 0.20,
     cbar_width_ratio: float = 0.08,
 ) -> plt.Figure:
-    """General-purpose plotter for fields on the bispherical grid.
+    """Plot one field or a named mapping of fields on the bispherical grid.
 
-    - If `field_values` is a dict of {name: array}, plots each field side by side with a shared colorbar.
-      *Uses a GridSpec with an explicit colorbar column so the colorbar height matches the axes exactly.*
-      The spacing between panels equals the spacing between the rightmost panel and the colorbar
-      (controlled by `panel_wspace`).
-
-    - If `field_values` is a single array, plots a single panel.
-
-    - `fixed_range=(vmin, vmax)` forces a specific color range (e.g., (0,1) for volume fractions).
-    - `full=True` mirrors the grid across x=0 for a full view without recomputation.
-    - `electrode_position` rotates the view so the electrode appears on the chosen side.
-
-    Parameters (new)
-    ----------------
-    full : bool
-        If True, mirror the right-half grid to x<0 and plot the full view.
-    electrode_position : str
-        One of {'bottom', 'top', 'left', 'right'}.
-    x_range, y_range : tuple, optional
-        Bounds in physical x/z coordinates; they are rotated with electrode_position.
-    panel_wspace : float
-        GridSpec wspace (same between all adjacent columns).
-    cbar_width_ratio : float
-        Relative width of the colorbar column compared to each plot column.
-        Typical range: 0.05–0.15 (bigger = thicker colorbar).
+    Mappings are shown side by side with a shared colorbar. Use `fixed_range`
+    to pin the color scale, `full=True` to mirror the right-half grid, and
+    `electrode_position` to rotate the rendered view.
     """
     rc("font", **{"family": "serif", "serif": ["Computer Modern"]})
     rc("text", usetex=True)
     electrode_position = str(electrode_position).lower()
-
     electrode_height = _calculate_electrode_height(grid, show_image_charge)
-    x_lower, x_upper, z_lower, z_upper = _resolve_physical_bounds(
-        x_range, y_range, electrode_height, full
+    panels, is_multi = _normalize_field_panels(field_values)
+    single_flip_sign = _should_flip_sign_for_key(title) or _should_flip_sign_for_key(
+        colorbar_label
     )
-    plot_x_lower, plot_x_upper, plot_z_lower, plot_z_upper = _transform_bounds(
-        x_lower, x_upper, z_lower, z_upper, electrode_position
-    )
-    x_span = abs(plot_x_upper - plot_x_lower)
-    y_span = abs(plot_z_upper - plot_z_lower)
-    data_ratio = x_span / y_span if y_span > 0 else 1.0
 
     if full:
         triang, mirror_mask = _full_triangulation_from_grid(grid, electrode_position)
@@ -364,15 +420,25 @@ def plot_fields(
         mirror_mask = None
 
     xlabel, ylabel = _axis_labels(electrode_position)
+    panels = _prepare_panel_values(
+        panels,
+        full=full,
+        mirror_mask=mirror_mask,
+        single_flip_sign=single_flip_sign,
+    )
+    norm, levels, ticks = _shared_color_scale(panels, num_levels, fixed_range)
 
-    # ---------- MULTI-FIELD ----------
-    if isinstance(field_values, Mapping):
-        names = list(field_values.keys())
-        n = len(names)
-        mirrored_values = {}
-
-        # Build a figure with an explicit "colorbar column" so the colorbar height
-        # exactly matches the axes height.
+    if is_multi:
+        n = len(panels)
+        x_lower, x_upper, z_lower, z_upper = _resolve_physical_bounds(
+            x_range, y_range, electrode_height, full
+        )
+        plot_x_lower, plot_x_upper, plot_z_lower, plot_z_upper = _transform_bounds(
+            x_lower, x_upper, z_lower, z_upper, electrode_position
+        )
+        x_span = abs(plot_x_upper - plot_x_lower)
+        y_span = abs(plot_z_upper - plot_z_lower)
+        data_ratio = x_span / y_span if y_span > 0 else 1.0
         fig_height = 4.0
         fig_width_base = max(2.4 * n, 3.0)
         ncols = n + 1
@@ -403,9 +469,6 @@ def plot_fields(
             panel_wspace_use = float(panel_wspace)
 
         fig = plt.figure(figsize=(fig_width, fig_height), constrained_layout=False)
-
-        # IMPORTANT: Use shared y (sharey) AND hide redundant y tick labels,
-        # so internal spacing looks consistent and clean.
         gs = gridspec.GridSpec(
             1,
             n + 1,
@@ -413,63 +476,19 @@ def plot_fields(
             width_ratios=[1.0] * n + [float(cbar_ratio_use)],
             wspace=panel_wspace_use,
         )
-
-        # First axis created normally; all others share its y-axis
         axs = [fig.add_subplot(gs[0, 0])]
         for i in range(1, n):
             axs.append(fig.add_subplot(gs[0, i], sharey=axs[0]))
-
-        # Colorbar axis in its own column (same row => same height)
         cax = fig.add_subplot(gs[0, n])
-
-        # For a shared colorbar, we must share the same norm.
-        if fixed_range is not None:
-            vmin, vmax = fixed_range
-            norm = colors.Normalize(vmin=vmin, vmax=vmax)
-            levels = np.linspace(vmin, vmax, num_levels)
-            ticks = np.linspace(vmin, vmax, 6)
-        else:
-            if full:
-                for name in names:
-                    flip_sign = _should_flip_sign_for_key(name)
-                    mirrored_values[name] = _mirror_values(
-                        field_values[name], mirror_mask, flip_sign=flip_sign
-                    )
-                all_vals = np.concatenate([mirrored_values[name] for name in names])
-            else:
-                all_vals = np.concatenate(
-                    [np.asarray(field_values[k]).ravel() for k in names]
-                )
-            norm, levels, ticks, vmin, vmax, _ = _norm_levels_ticks_from_data(
-                all_vals, num_levels, fixed_range=None
-            )
-
-        # Draw each panel.
-        for idx, (ax, name) in enumerate(zip(axs, names)):
-            if full:
-                if name not in mirrored_values:
-                    flip_sign = _should_flip_sign_for_key(name)
-                    mirrored_values[name] = _mirror_values(
-                        field_values[name], mirror_mask, flip_sign=flip_sign
-                    )
-                V = mirrored_values[name]
-            else:
-                V = np.asarray(field_values[name]).ravel()
-            is_const = np.isclose(np.max(V), np.min(V))
-
-            if is_const:
-                ax.tripcolor(triang, V, cmap=cmap, norm=norm, shading="flat")
-            else:
-                ax.tricontourf(triang, V, levels=levels, cmap=cmap, norm=norm)
-
-            ax.set_title(str(name))
+        for idx, (ax, (name, values)) in enumerate(zip(axs, panels)):
+            _draw_scalar_panel(ax, triang, values, cmap=cmap, norm=norm, levels=levels)
+            if name is not None:
+                ax.set_title(str(name))
             ax.set_xlabel(xlabel)
             if idx == 0:
                 ax.set_ylabel(ylabel)
             else:
-                # Hide redundant y tick labels (keep ticks aligned via sharey)
                 ax.tick_params(labelleft=False)
-
             _setup_axes_bounds(
                 ax,
                 x_range,
@@ -482,67 +501,41 @@ def plot_fields(
                 ax, grid, show_image_charge, electrode_position=electrode_position
             )
 
-        # Shared colorbar, thicker controllable via cbar_width_ratio
         sm = ScalarMappable(norm=norm, cmap=cmap)
         sm.set_array([])
         cbar = fig.colorbar(sm, cax=cax)
         cbar.set_ticks(ticks)
         if colorbar_label:
             cbar.set_label(colorbar_label)
-
-        # Put ticks/label on the right, and remove any "boxy" cax frame feel
         cax.yaxis.set_ticks_position("right")
         cax.yaxis.set_label_position("right")
-
-        # Title handling
         if title:
             fig.suptitle(title)
             fig.subplots_adjust(top=0.88)
-
         return fig
 
-    # ---------- SINGLE-FIELD ----------
-    else:
-        fig, ax = plt.subplots(figsize=(5, 4))
-        if full:
-            flip_sign = _should_flip_sign_for_key(title) or _should_flip_sign_for_key(
-                colorbar_label
-            )
-            V = _mirror_values(field_values, mirror_mask, flip_sign=flip_sign)
-        else:
-            V = np.asarray(field_values).ravel()
-        norm, levels, ticks, vmin, vmax, is_constant = _norm_levels_ticks_from_data(
-            V, num_levels, fixed_range=fixed_range
-        )
-
-        if is_constant:
-            m = ax.tripcolor(triang, V, cmap=cmap, norm=norm, shading="flat")
-        else:
-            m = ax.tricontourf(triang, V, levels=levels, cmap=cmap, norm=norm)
-
-        cbar = fig.colorbar(m, ax=ax)
-        cbar.set_ticks(ticks)
-        if colorbar_label:
-            cbar.set_label(colorbar_label)
-
-        ax.set_xlabel(xlabel)
-        ax.set_ylabel(ylabel)
-
-        _setup_axes_bounds(
-            ax,
-            x_range,
-            y_range,
-            electrode_height,
-            full=full,
-            electrode_position=electrode_position,
-        )
-        _add_ions(ax, grid, show_image_charge, electrode_position=electrode_position)
-
-        if title:
-            ax.set_title(title)
-
-        fig.tight_layout()
-        return fig
+    fig, ax = plt.subplots(figsize=(5, 4))
+    _, values = panels[0]
+    m = _draw_scalar_panel(ax, triang, values, cmap=cmap, norm=norm, levels=levels)
+    cbar = fig.colorbar(m, ax=ax)
+    cbar.set_ticks(ticks)
+    if colorbar_label:
+        cbar.set_label(colorbar_label)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel(ylabel)
+    _setup_axes_bounds(
+        ax,
+        x_range,
+        y_range,
+        electrode_height,
+        full=full,
+        electrode_position=electrode_position,
+    )
+    _add_ions(ax, grid, show_image_charge, electrode_position=electrode_position)
+    if title:
+        ax.set_title(title)
+    fig.tight_layout()
+    return fig
 
 
 def plot_volume_fractions(
@@ -558,12 +551,7 @@ def plot_volume_fractions(
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """Plot one or more local volume-fraction fields from an explicit grid.
-
-    Ensures a shared fixed color range (0,1) and robust behavior for constant fields.
-    Set full=True to mirror the right-half grid to x<0 for a full view.
-    Use electrode_position to rotate the view while keeping x_range/y_range in physical coords.
-    """
+    """Plot one or more volume-fraction fields with a fixed [0, 1] color scale."""
     return plot_fields(
         grid,
         volume_fraction_values,
@@ -593,46 +581,14 @@ def plot_dielectric_tensor(
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """Plot parallel and perpendicular dielectric constant components side by side.
-
-    Uses a shared colorbar scaled to the full range of both components.
-
-    Parameters
-    ----------
-    grid : dict
-        Grid dictionary from calculate_equilibrium_fields
-    fields : dict
-        Fields dictionary from calculate_equilibrium_fields (must contain
-        'eps_par_eq' and 'eps_perp_eq')
-    cmap : str
-        Colormap name (default: 'viridis')
-    num_levels : int
-        Number of contour levels
-    x_range, y_range : tuple, optional
-        Axis limits
-    show_image_charge : bool
-        Whether to show the image charge below the electrode
-    colorbar_label : str, optional
-        Label for the colorbar
-    full : bool
-        If True, mirror the right-half grid to x<0 and plot the full view.
-    electrode_position : str
-        One of {'bottom', 'top', 'left', 'right'}.
-
-    Returns
-    -------
-    fig : matplotlib.figure.Figure
-
-    """
-    grid, fields = _resolve_plot_data(result_or_grid, fields)
-    tensor_fields = {
-        r"$\varepsilon_{\parallel}$": fields["eps_par_eq"],
-        r"$\varepsilon_{\perp}$": fields["eps_perp_eq"],
-    }
-
-    return plot_fields(
-        grid,
-        tensor_fields,
+    """Plot the field-aligned dielectric components, $\\varepsilon_\\parallel$ and $\\varepsilon_\\perp$."""
+    return _plot_named_fields_from_result(
+        result_or_grid,
+        fields,
+        {
+            r"$\varepsilon_{\parallel}$": "eps_par_eq",
+            r"$\varepsilon_{\perp}$": "eps_perp_eq",
+        },
         cmap=cmap,
         num_levels=num_levels,
         x_range=x_range,
@@ -663,53 +619,9 @@ def plot_dielectric_anisotropy(
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """Plot dielectric anisotropy with optional field-direction arrows.
-
-    Positive values indicate preferential screening along the field direction.
-    A diverging colormap centered at zero is used by default.
-
-    Parameters
-    ----------
-    grid : dict
-        Grid dictionary from calculate_equilibrium_fields
-    fields : dict
-        Fields dictionary (must contain 'eps_par_eq', 'eps_perp_eq',
-        'field_dir_x', 'field_dir_z')
-    cmap : str
-        Colormap name (default: 'RdBu_r', a diverging colormap)
-    num_levels : int
-        Number of contour levels
-    x_range, y_range : tuple, optional
-        Axis limits
-    show_image_charge : bool
-        Whether to show the image charge
-    show_field_direction : bool
-        If True, overlay quiver arrows showing local field direction
-    quiver_spacing : int
-        Subsample factor for quiver arrows (default: 5)
-    quiver_scale : float
-        Scale factor for quiver arrows
-    title : str, optional
-        Axes title for the anisotropy plot
-    colorbar_label : str, optional
-        Label for the colorbar
-    full : bool
-        If True, mirror the right-half grid to x<0 and plot the full view.
-    electrode_position : str
-        One of {'bottom', 'top', 'left', 'right'}.
-
-    Returns
-    -------
-    fig : matplotlib.figure.Figure
-
-    """
+    """Plot $\\Delta\\varepsilon = \\varepsilon_\\parallel - \\varepsilon_\\perp$ with optional field-direction arrows."""
     grid, fields = _resolve_plot_data(result_or_grid, fields)
-
-    # Use pre-computed anisotropy if available, otherwise compute
-    if "eps_anisotropy" in fields:
-        anisotropy = fields["eps_anisotropy"]
-    else:
-        anisotropy = fields["eps_par_eq"] - fields["eps_perp_eq"]
+    anisotropy = _compute_dielectric_anisotropy(fields)
     anisotropy_range = _symmetric_fixed_range(anisotropy)
 
     fig = plot_fields(
@@ -727,10 +639,8 @@ def plot_dielectric_anisotropy(
         fixed_range=anisotropy_range,
     )
     ax = fig.axes[0]
-    if len(fig.axes) > 1:
-        fig.axes[1].set_yticks(np.linspace(*anisotropy_range, 7))
+    _apply_symmetric_colorbar_ticks(fig, anisotropy_range)
 
-    # Add field direction quiver plot
     if show_field_direction and "field_dir_x" in fields and "field_dir_z" in fields:
         xlim = ax.get_xlim()
         ylim = ax.get_ylim()
@@ -770,65 +680,17 @@ def plot_dielectric_electrode_frame(
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """Plot dielectric tensor components in the electrode reference frame.
-
-    Components are:
-    - ε_zz: normal to electrode surface (along z)
-    - ε_xx: parallel to electrode surface (along x)
-
-    These are computed by rotating the field-frame tensor (ε_∥, ε_⊥) into
-    the lab frame using the local field direction.
-
-    Parameters
-    ----------
-    grid : dict
-        Grid dictionary from calculate_equilibrium_fields
-    fields : dict
-        Fields dictionary (must contain 'eps_par_eq', 'eps_perp_eq',
-        'field_dir_x', 'field_dir_z')
-    cmap : str
-        Colormap name
-    num_levels : int
-        Number of contour levels
-    x_range, y_range : tuple, optional
-        Axis limits
-    show_image_charge : bool
-        Whether to show the image charge
-    colorbar_label : str, optional
-        Label for the colorbar
-    full : bool
-        If True, mirror the right-half grid to x<0 and plot the full view.
-    electrode_position : str
-        One of {'bottom', 'top', 'left', 'right'}.
-
-    Returns
-    -------
-    fig : matplotlib.figure.Figure
-
-    """
-    grid, fields = _resolve_plot_data(result_or_grid, fields)
-    eps_par = fields["eps_par_eq"]
-    eps_perp = fields["eps_perp_eq"]
-    dir_z = fields["field_dir_z"]  # cos(θ) where θ is angle from z-axis
-    dir_x = fields["field_dir_x"]  # sin(θ) in the xz-plane
-
-    # Transform to electrode frame
-    # ε_zz = ε_∥ cos²θ + ε_⊥ sin²θ
-    # ε_xx = ε_∥ sin²θ + ε_⊥ cos²θ
-    cos2 = dir_z**2
-    sin2 = dir_x**2
-
-    eps_zz = eps_par * cos2 + eps_perp * sin2  # Normal to electrode
-    eps_xx = eps_par * sin2 + eps_perp * cos2  # Parallel to electrode
-
-    tensor_fields = {
-        r"$\varepsilon_{\perp}$ (normal)": eps_zz,
-        r"$\varepsilon_{\parallel}$ (parallel)": eps_xx,
-    }
-
-    return plot_fields(
-        grid,
-        tensor_fields,
+    """Plot the dielectric tensor rotated into the electrode frame, as normal and parallel components."""
+    return _plot_named_fields_from_result(
+        result_or_grid,
+        fields,
+        lambda f: {
+            r"$\varepsilon_{\perp}$ (normal)": f["eps_par_eq"] * f["field_dir_z"] ** 2
+            + f["eps_perp_eq"] * f["field_dir_x"] ** 2,
+            r"$\varepsilon_{\parallel}$ (parallel)": f["eps_par_eq"]
+            * f["field_dir_x"] ** 2
+            + f["eps_perp_eq"] * f["field_dir_z"] ** 2,
+        },
         title="Dielectric Tensor in Electrode Frame",
         cmap=cmap,
         num_levels=num_levels,
