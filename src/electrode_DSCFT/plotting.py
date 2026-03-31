@@ -217,6 +217,54 @@ def _should_flip_sign_for_key(name: Optional[str]) -> bool:
     return False
 
 
+def _symmetric_fixed_range(
+    values: ArrayLike, *, minimum_half_span: float = 1.0
+) -> Tuple[float, float]:
+    """Return a symmetric (vmin, vmax) range centered on zero."""
+    vmax = float(np.max(np.abs(np.asarray(values, dtype=float))))
+    if not np.isfinite(vmax) or vmax < 1e-10:
+        vmax = float(minimum_half_span)
+    return -vmax, vmax
+
+
+def _prepare_field_direction_quiver(
+    grid: Dict[str, np.ndarray],
+    fields: Dict[str, np.ndarray],
+    *,
+    quiver_spacing: int,
+    full: bool = False,
+    electrode_position: str = "bottom",
+    magnitude_threshold: float = 0.1,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return transformed quiver coordinates/components in plot coordinates."""
+    x = np.asarray(grid["x"], dtype=float)[::quiver_spacing, ::quiver_spacing]
+    z = np.asarray(grid["z"], dtype=float)[::quiver_spacing, ::quiver_spacing]
+    fx = np.asarray(fields["field_dir_x"], dtype=float)[
+        ::quiver_spacing, ::quiver_spacing
+    ]
+    fz = np.asarray(fields["field_dir_z"], dtype=float)[
+        ::quiver_spacing, ::quiver_spacing
+    ]
+
+    if full:
+        mirror_mask = x > 0
+        x = np.concatenate([x.ravel(), -x[mirror_mask]])
+        z = np.concatenate([z.ravel(), z[mirror_mask]])
+        fx = np.concatenate([fx.ravel(), -fx[mirror_mask]])
+        fz = np.concatenate([fz.ravel(), fz[mirror_mask]])
+    else:
+        x = x.ravel()
+        z = z.ravel()
+        fx = fx.ravel()
+        fz = fz.ravel()
+
+    x_plot, z_plot = _transform_coords(x, z, electrode_position)
+    fx_plot, fz_plot = _transform_coords(fx, fz, electrode_position)
+
+    mask = np.hypot(fx_plot, fz_plot) > magnitude_threshold
+    return x_plot[mask], z_plot[mask], fx_plot[mask], fz_plot[mask]
+
+
 def _norm_levels_ticks_from_data(
     values: ArrayLike,
     num_levels: int,
@@ -610,8 +658,14 @@ def plot_dielectric_anisotropy(
     show_field_direction: bool = True,
     quiver_spacing: int = 5,
     quiver_scale: float = 25,
+    title: Optional[str] = (
+        r"$\Delta \varepsilon = \varepsilon_{\parallel} - \varepsilon_{\perp}$"
+    ),
+    colorbar_label: Optional[str] = None,
+    full: bool = False,
+    electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """Plot dielectric anisotropy (ε_∥ - ε_⊥) with optional field direction arrows.
+    """Plot dielectric anisotropy with optional field-direction arrows.
 
     Positive values indicate preferential screening along the field direction.
     A diverging colormap centered at zero is used by default.
@@ -637,6 +691,14 @@ def plot_dielectric_anisotropy(
         Subsample factor for quiver arrows (default: 5)
     quiver_scale : float
         Scale factor for quiver arrows
+    title : str, optional
+        Axes title for the anisotropy plot
+    colorbar_label : str, optional
+        Label for the colorbar
+    full : bool
+        If True, mirror the right-half grid to x<0 and plot the full view.
+    electrode_position : str
+        One of {'bottom', 'top', 'left', 'right'}.
 
     Returns
     -------
@@ -644,74 +706,56 @@ def plot_dielectric_anisotropy(
 
     """
     grid, fields = _resolve_plot_data(result_or_grid, fields)
-    rc("font", **{"family": "serif", "serif": ["Computer Modern"]})
-    rc("text", usetex=True)
 
     # Use pre-computed anisotropy if available, otherwise compute
     if "eps_anisotropy" in fields:
         anisotropy = fields["eps_anisotropy"]
     else:
         anisotropy = fields["eps_par_eq"] - fields["eps_perp_eq"]
+    anisotropy_range = _symmetric_fixed_range(anisotropy)
 
-    fig, ax = plt.subplots(figsize=(5, 4))
-    electrode_height = _calculate_electrode_height(grid, show_image_charge)
-    triang = _triangulation_from_grid(grid)
-
-    # Symmetric colorbar around zero for diverging colormap
-    vmax = np.max(np.abs(anisotropy))
-    if vmax < 1e-10:
-        vmax = 1.0  # Avoid issues with zero range
-
-    norm = colors.TwoSlopeNorm(vmin=-vmax, vcenter=0, vmax=vmax)
-    levels = np.linspace(-vmax, vmax, num_levels)
-
-    V = anisotropy.ravel()
-    is_const = np.isclose(np.max(V), np.min(V))
-
-    if is_const:
-        ax.tripcolor(triang, V, cmap=cmap, norm=norm, shading="flat")
-    else:
-        ax.tricontourf(triang, V, levels=levels, cmap=cmap, norm=norm)
-
-    sm = ScalarMappable(norm=norm, cmap=cmap)
-    sm.set_array([])
-    cbar = fig.colorbar(sm, ax=ax)
-    # cbar.set_label(r'$\varepsilon_{\parallel} - \varepsilon_{\perp}$')
-    ticks = np.linspace(-vmax, vmax, 7)
-    cbar.set_ticks(ticks)
-    cbar.formatter = plt.matplotlib.ticker.FormatStrFormatter("%.1f")
-    cbar.update_ticks()
+    fig = plot_fields(
+        grid,
+        anisotropy,
+        title=title,
+        cmap=cmap,
+        num_levels=num_levels,
+        x_range=x_range,
+        y_range=y_range,
+        colorbar_label=colorbar_label,
+        show_image_charge=show_image_charge,
+        full=full,
+        electrode_position=electrode_position,
+        fixed_range=anisotropy_range,
+    )
+    ax = fig.axes[0]
+    if len(fig.axes) > 1:
+        fig.axes[1].set_yticks(np.linspace(*anisotropy_range, 7))
 
     # Add field direction quiver plot
     if show_field_direction and "field_dir_x" in fields and "field_dir_z" in fields:
-        x_sub = grid["x"][::quiver_spacing, ::quiver_spacing]
-        z_sub = grid["z"][::quiver_spacing, ::quiver_spacing]
-        fx = fields["field_dir_x"][::quiver_spacing, ::quiver_spacing]
-        fz = fields["field_dir_z"][::quiver_spacing, ::quiver_spacing]
-
-        # Only plot where field magnitude is significant
-        mag = np.sqrt(fx**2 + fz**2)
-        mask = mag > 0.1
+        xlim = ax.get_xlim()
+        ylim = ax.get_ylim()
+        x_sub, z_sub, fx, fz = _prepare_field_direction_quiver(
+            grid,
+            fields,
+            quiver_spacing=quiver_spacing,
+            full=full,
+            electrode_position=electrode_position,
+        )
 
         ax.quiver(
-            x_sub[mask],
-            z_sub[mask],
-            fx[mask],
-            fz[mask],
+            x_sub,
+            z_sub,
+            fx,
+            fz,
             color="black",
             alpha=0.5,
             scale=quiver_scale,
             width=0.003,
         )
-
-    ax.set_xlabel(r"$x$ [$\mathrm{\AA}$]")
-    ax.set_ylabel(r"$z$ [$\mathrm{\AA}$]")
-    ax.set_title(r"$\Delta \varepsilon = \varepsilon_{\parallel} - \varepsilon_{\perp}$")
-
-    _setup_axes_bounds(ax, x_range, y_range, electrode_height)
-    _add_ions(ax, grid, show_image_charge)
-
-    fig.tight_layout()
+        ax.set_xlim(xlim)
+        ax.set_ylim(ylim)
     return fig
 
 
