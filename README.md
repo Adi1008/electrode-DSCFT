@@ -101,7 +101,7 @@ from electrode_DSCFT import physics, components, plotting
 # Calculate fields (as in Example 1)
 ion = components.Ion("li1")
 solvent = components.Solvent("water")
-G_solv, grid, fields = physics.calculate_equilibrium_fields(
+equilibrium_result = physics.calculate_equilibrium_fields(
     solvents=[solvent],
     ion=ion,
     bulk_volume_fractions=[1.0],
@@ -110,8 +110,8 @@ G_solv, grid, fields = physics.calculate_equilibrium_fields(
 
 # Plot dielectric constant
 fig = plotting.plot_fields(
-    grid=grid,
-    field_values=fields['epsEq'],
+    grid=equilibrium_result.grid,
+    field_values=equilibrium_result.fields["eps_eq"],
     title="Static Dielectric Constant",
     colorbar_label=r'$\varepsilon$',
     show_image_charge=True
@@ -120,11 +120,24 @@ fig.savefig("dielectric_constant.png", dpi=300, bbox_inches='tight')
 
 # Plot dielectric anisotropy
 fig2 = plotting.plot_dielectric_anisotropy(
-    grid=grid,
-    fields=fields,
+    equilibrium_result,
     show_field_direction=True
 )
 fig2.savefig("dielectric_anisotropy.png", dpi=300, bbox_inches='tight')
+
+# Plot all, one, or a selected subset of local volume fractions
+vf_all = plotting.plot_volume_fractions(
+    equilibrium_result.grid,
+    equilibrium_result.volume_fractions,
+)
+vf_water = plotting.plot_volume_fractions(
+    equilibrium_result.grid,
+    equilibrium_result.volume_fractions("water"),
+)
+vf_subset = plotting.plot_volume_fractions(
+    equilibrium_result.grid,
+    equilibrium_result.volume_fractions(["water", "meoh"]),
+)
 ```
 
 ## Available Components

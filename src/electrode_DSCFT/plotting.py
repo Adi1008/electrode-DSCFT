@@ -1,6 +1,7 @@
 """Plotting utilities for common electrode-DSCFT results."""
 
-from typing import Any, Dict, Mapping, Optional, Tuple, Union
+from collections.abc import Mapping
+from typing import Any, Dict, Optional, Tuple, Union
 
 import matplotlib.gridspec as gridspec
 import matplotlib.pyplot as plt
@@ -299,7 +300,7 @@ def _norm_levels_ticks_from_data(
 
 def plot_fields(
     grid: Dict[str, np.ndarray],
-    field_values: Union[ArrayLike, Dict[str, ArrayLike]],
+    field_values: Union[ArrayLike, Mapping[str, ArrayLike]],
     *,
     title: Optional[str] = None,
     cmap: str = "viridis",
@@ -365,7 +366,7 @@ def plot_fields(
     xlabel, ylabel = _axis_labels(electrode_position)
 
     # ---------- MULTI-FIELD ----------
-    if isinstance(field_values, dict):
+    if isinstance(field_values, Mapping):
         names = list(field_values.keys())
         n = len(names)
         mirrored_values = {}
@@ -545,8 +546,8 @@ def plot_fields(
 
 
 def plot_volume_fractions(
-    result_or_grid: Union[SolvationResult, GridLike],
-    field_values: Optional[Union[ArrayLike, Dict[str, ArrayLike]]] = None,
+    grid: GridLike,
+    volume_fraction_values: Union[ArrayLike, Mapping[str, ArrayLike]],
     title: Optional[str] = None,
     cmap: str = "viridis",
     num_levels: int = 200,
@@ -557,18 +558,15 @@ def plot_volume_fractions(
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """Thin wrapper specialized for volume fractions ∈ [0,1].
+    """Plot one or more local volume-fraction fields from an explicit grid.
 
     Ensures a shared fixed color range (0,1) and robust behavior for constant fields.
     Set full=True to mirror the right-half grid to x<0 for a full view.
     Use electrode_position to rotate the view while keeping x_range/y_range in physical coords.
     """
-    grid, field_values = _resolve_plot_data(
-        result_or_grid, field_values, use_volume_fractions=True
-    )
     return plot_fields(
         grid,
-        field_values,
+        volume_fraction_values,
         title=title,
         cmap=cmap,
         num_levels=num_levels,

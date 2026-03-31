@@ -66,7 +66,8 @@ def _(
 @app.cell
 def _(equilibrium_result, plotting, plt):
     volume_fraction_fig = plotting.plot_volume_fractions(
-        equilibrium_result,
+        equilibrium_result.grid,
+        equilibrium_result.volume_fractions,
         cmap="viridis",
         show_image_charge=False,
     )
@@ -79,7 +80,19 @@ def _(equilibrium_result, plotting, plt):
 def _(equilibrium_result, plotting, plt):
     water_volume_fraction_fig = plotting.plot_volume_fractions(
         equilibrium_result.grid,
-        equilibrium_result.volume_fraction("water"),
+        equilibrium_result.volume_fractions("water"),
+        cmap="viridis",
+        show_image_charge=False,
+    )
+    plt.show()
+    return
+
+
+@app.cell
+def _(equilibrium_result, plotting, plt):
+    selected_volume_fraction_fig = plotting.plot_volume_fractions(
+        equilibrium_result.grid,
+        equilibrium_result.volume_fractions(["water", "meoh"]),
         cmap="viridis",
         show_image_charge=False,
     )
