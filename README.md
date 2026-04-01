@@ -4,15 +4,15 @@ This package applies the dipolar self-consistent field theory (DSCFT) framework 
 
 ## Key Features
 
-`electrode-DSCFT` solves the equations of dipolar self-consistent field theory to calculate:
+`electrode-DSCFT` uses dipolar self-consistent field theory to calculate:
 
-- **Solvation free energies** (ΔG<sub>solv</sub>) for ions near metallic electrodes in pure or mixed solvents
+- **Solvation free energies** for ions near metallic electrodes in pure or mixed solvents
 - **Reorganization energies** (λ) for electron transfer reactions
 - **Free energy curves** (G-curves) along electron transfer reaction coordinates
 
 Additional features include:
 
-- Pre-built library of common solvents (water, methanol, DMSO, acetonitrile, etc.) and ions (Li⁺, Fe²⁺/³⁺, etc.)
+- Pre-built library of common solvents (water, methanol, DMSO, acetonitrile, etc.) and ions (Li⁺, Fe²⁺/³⁺, etc.), with the ability to define custom components
 - Support for mixed solvent systems that have different affinities (attractive or repulsive) for the electrode surface
 - Temperature-dependent calculations
 - Anisotropic dielectric tensor calculations
@@ -209,6 +209,6 @@ Special thanks to Bilin Zhuang, Leonardo Coello Escalante, Ethan Abraham, Junghy
 
 ## References
 
-1. Nakamura *et al.* (2012) [[link]](https://doi.org/10.1103/PhysRevLett.109.257802)
-2. Zhuang *et al.* (2015) [[link]](https://doi.org/10.1063/1.4936586)
-3. Zhuang *et al.* (2016) [[link]](https://doi.org/10.1021/acs.jpcb.6b03295)
+1. Nakamura *et al.* (2012) [[doi]](https://doi.org/10.1103/PhysRevLett.109.257802)
+2. Zhuang *et al.* (2015) [[doi]](https://doi.org/10.1063/1.4936586)
+3. Zhuang *et al.* (2016) [[doi]](https://doi.org/10.1021/acs.jpcb.6b03295)
