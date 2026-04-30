@@ -12,6 +12,7 @@ wheels/
 # Notebooks and images for prototyping
 .ipynb_checkpoints
 notebooks/
+experiments/
 
 # Random
 .DS_Store
