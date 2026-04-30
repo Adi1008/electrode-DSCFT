@@ -430,7 +430,12 @@ def calculate_orientational_susceptibility_components(
         L = 1.0 / np.tanh(xl) - 1.0 / xl
         l_over_x[~small] = L / xl
         # d/dx coth(x) = -csch^2(x); d/dx(-1/x)=1/x^2
-        d_l_dx[~small] = (1.0 / (xl * xl)) - (1.0 / (np.sinh(xl) ** 2))
+        inv_sinh_sq = np.zeros_like(xl)
+        moderate = xl <= 20.0
+        if np.any(moderate):
+            sinh_x = np.sinh(xl[moderate])
+            inv_sinh_sq[moderate] = 1.0 / (sinh_x * sinh_x)
+        d_l_dx[~small] = (1.0 / (xl * xl)) - inv_sinh_sq
 
     pref = mu_ratio_pref * mu_ratio * local_volume_fractions
     chi_perp = float(np.sum(pref * l_over_x))
