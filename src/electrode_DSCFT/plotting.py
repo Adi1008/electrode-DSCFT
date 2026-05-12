@@ -1,6 +1,7 @@
 """Plotting utilities for common electrode-DSCFT results."""
 
 from collections.abc import Mapping
+from types import MethodType
 from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 import matplotlib.gridspec as gridspec
@@ -11,6 +12,7 @@ from matplotlib import colors, rc
 from matplotlib.cm import ScalarMappable
 from matplotlib.collections import PatchCollection
 from matplotlib.patches import Ellipse
+from matplotlib.text import Text
 
 from electrode_DSCFT.results import SolvationResult
 
@@ -396,6 +398,30 @@ def _apply_symmetric_colorbar_ticks(
         fig.axes[-1].set_yticks(np.linspace(*value_range, num_ticks))
 
 
+def _align_colorbar_height(fig: plt.Figure, ax, cax):
+    """Match the colorbar height to the active axes height after equal-aspect layout."""
+    fig.canvas.draw()
+    ax_pos = ax.get_position()
+    cax_pos = cax.get_position()
+    cax.set_position([cax_pos.x0, ax_pos.y0, cax_pos.width, ax_pos.height])
+
+
+def _set_text_size(fig: plt.Figure, size: float) -> plt.Figure:
+    for text in fig.findobj(match=Text):
+        text.set_fontsize(size)
+    for ax in fig.axes:
+        ax.tick_params(labelsize=size)
+        ax.xaxis.get_offset_text().set_fontsize(size)
+        ax.yaxis.get_offset_text().set_fontsize(size)
+    fig.canvas.draw_idle()
+    return fig
+
+
+def _attach_text_size_method(fig: plt.Figure) -> plt.Figure:
+    fig.set_text_size = MethodType(_set_text_size, fig)
+    return fig
+
+
 def _add_field_direction_quiver(
     ax,
     grid: Dict[str, np.ndarray],
@@ -471,6 +497,7 @@ def plot_fields(
     to pin the color scale, `full=True` to mirror the right-half grid,
     `electrode_position` to rotate the rendered view, and
     `show_field_direction=True` to overlay quivers from `result.fields`.
+    The returned figure has a `set_text_size(size)` convenience method.
     """
     grid = result.grid
     field_values = result.fields if field_values is None else field_values
@@ -594,7 +621,8 @@ def plot_fields(
         if title:
             fig.suptitle(title)
             fig.subplots_adjust(top=0.88)
-        return fig
+        _align_colorbar_height(fig, axs[0], cax)
+        return _attach_text_size_method(fig)
 
     fig, ax = plt.subplots(figsize=(5, 4))
     _, values = panels[0]
@@ -627,7 +655,8 @@ def plot_fields(
     if title:
         ax.set_title(title)
     fig.tight_layout()
-    return fig
+    _align_colorbar_height(fig, ax, cbar.ax)
+    return _attach_text_size_method(fig)
 
 
 def plot_volume_fractions(

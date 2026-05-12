@@ -159,6 +159,43 @@ def test_plot_fields_full_left_preserves_expected_bounds(sample_result):
     plt.close(fig)
 
 
+def test_plot_fields_colorbar_matches_cropped_plot_height(sample_result):
+    fig = plotting.plot_fields(
+        sample_result,
+        sample_result.fields["eps_par_eq"],
+        full=True,
+        electrode_position="left",
+        x_range=(-4.0, 4.0),
+        y_range=(-2.0, 8.0),
+        colorbar_label=r"$\varepsilon_\mathrm{r}$",
+    )
+    fig.canvas.draw()
+
+    plot_height = fig.axes[0].get_position().height
+    colorbar_height = fig.axes[-1].get_position().height
+
+    np.testing.assert_allclose(colorbar_height, plot_height)
+    plt.close(fig)
+
+
+def test_plot_fields_returned_figure_can_set_text_size(sample_result):
+    fig = plotting.plot_fields(
+        sample_result,
+        sample_result.fields["eps_par_eq"],
+        colorbar_label=r"$\varepsilon_\mathrm{r}$",
+    )
+
+    returned = fig.set_text_size(16)
+
+    assert returned is fig
+    assert fig.axes[0].xaxis.label.get_size() == 16
+    assert fig.axes[0].yaxis.label.get_size() == 16
+    assert fig.axes[-1].yaxis.label.get_size() == 16
+    assert fig.axes[0].get_xticklabels()[0].get_size() == 16
+    assert fig.axes[-1].get_yticklabels()[0].get_size() == 16
+    plt.close(fig)
+
+
 def test_plot_fields_can_overlay_field_direction(sample_result):
     fig = plotting.plot_fields(
         sample_result,
