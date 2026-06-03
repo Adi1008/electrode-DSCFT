@@ -12,6 +12,14 @@ EPSILON_0 = constants.EPSILON_0
 E = constants.E
 DEFAULT_TEMP = constants.DEFAULT_TEMP
 
+FREE_ENERGY_COMPONENTS = (
+    "translation",
+    "mixing",
+    "orientational",
+    "electronic",
+    "surface",
+)
+
 
 def log_sinhc(x, eps: float = 1e-12):
     """Numerically-stable log(sinh(x)/x). Vectorized."""
@@ -50,14 +58,6 @@ def exp_from_logs(log_terms):
     return v, lse
 
 
-def _normalize_bulk_volume_fractions(bulk_volume_fractions):
-    """Normalize bulk volume fractions or return a uniform fallback if sum <= 0."""
-    bulk_volume_fractions = np.asarray(bulk_volume_fractions, dtype=float)
-    if bulk_volume_fractions.sum() <= 0:
-        return np.ones_like(bulk_volume_fractions) / max(1, len(bulk_volume_fractions))
-    return bulk_volume_fractions / bulk_volume_fractions.sum()
-
-
 def _clip_and_normalize_volume_fractions(
     volume_fractions, min_value: float = 1e-15, max_value: float = 1 - 1e-15
 ):
@@ -85,6 +85,52 @@ def _surface_beta_u_at_ind(csts, grid, ind, eps: float = 1e-30):
     return (
         kcal_beta * np.asarray(surface_gamma, dtype=float) * np.exp(-z / surface_length)
     )
+
+
+def _free_energy_components(
+    csts,
+    local_volume_fractions,
+    bulk_volume_fractions,
+    chi_or,
+    chi_el,
+    delta_phi_orient,
+    delta_phi_el,
+    metric_factor,
+    beta_u_surface=None,
+    delta_phi_orient_partition=None,
+):
+    """Return metric-weighted local free-energy terms in dimensionless units."""
+    local = np.asarray(local_volume_fractions, dtype=float)
+    bulk = np.asarray(bulk_volume_fractions, dtype=float)
+    scale_a3 = np.asarray(csts["scale_a3"], dtype=float)
+
+    log_ratio = np.zeros_like(local)
+    active = (local > 0.0) & (bulk > 0.0)
+    log_ratio[active] = np.log(local[active] / bulk[active])
+
+    if delta_phi_orient_partition is None:
+        delta_phi_orient_partition = delta_phi_orient
+    log_q_or = log_sinhc(
+        np.asarray(csts["mu_ratio"]) * delta_phi_orient_partition
+    )
+    beta_u_surface = (
+        np.zeros_like(local)
+        if beta_u_surface is None
+        else np.asarray(beta_u_surface, dtype=float)
+    )
+
+    prefactor = float(metric_factor)
+    components = {
+        "translation": -2 * np.pi * np.sum((local - bulk) * scale_a3),
+        "mixing": 2 * np.pi * np.sum(local * scale_a3 * log_ratio),
+        "orientational": (
+            csts["g_coeff"] * chi_or * delta_phi_orient**2
+            - 2 * np.pi * np.sum(local * scale_a3 * log_q_or)
+        ),
+        "electronic": 0.5 * csts["g_coeff"] * (1.0 + chi_el) * delta_phi_el**2,
+        "surface": 2 * np.pi * np.sum(local * scale_a3 * beta_u_surface),
+    }
+    return {name: float(prefactor * value) for name, value in components.items()}
 
 
 def _log_num_terms_equil(
@@ -149,11 +195,9 @@ def solve_u_equil(
 ):
     """Robustly solve for u such that sum_i v_i(u) = 1 via logsumexp(L(u)) = 0.
 
-    If a valid sign-changing bracket cannot be found, we:
-      - scan the interval for any sign change and use it if found;
-      - otherwise pick u* that minimizes |g(u)| and return v(u*), which is still
-        perfectly normalized (v is built from exp(L - logsumexp(L))).
-    Returns (u_star, v(u_star)) and NEVER raises on bracketing failure.
+    If endpoint expansion does not bracket the root, scan the interval and use
+    the first finite sign change. If none exists, use the finite point with the
+    smallest residual; the returned volume fractions are normalized either way.
     """
     from scipy.optimize import brentq
 
@@ -163,87 +207,33 @@ def solve_u_equil(
             u, csts, bulk_volume_fractions, delta_phi, beta_u=beta_u
         )
 
-    # 1) Try to bracket by expansion
-    try:
+    for _ in range(8):
         g_left, g_right = g(u_left), g(u_right)
-    except Exception:
-        g_left, g_right = np.nan, np.nan
-
-    # expand bracket a few times if needed
-    expand_steps = 0
-    while (
-        not np.isfinite(g_left) or not np.isfinite(g_right) or g_left * g_right > 0
-    ) and expand_steps < 8:
-        # widen the window
-        u_left *= 1.7
-        u_right *= 1.7
-        try:
-            g_left, g_right = g(u_left), g(u_right)
-        except Exception:
-            g_left, g_right = np.nan, np.nan
-        expand_steps += 1
-
-    # 2) If we have a clean sign change, use brentq
-    if np.isfinite(g_left) and np.isfinite(g_right) and g_left * g_right < 0:
-        try:
+        if np.isfinite(g_left) and np.isfinite(g_right) and g_left * g_right < 0:
             u_star = brentq(g, u_left, u_right, xtol=1e-12, rtol=1e-10, maxiter=200)
             local_volume_fractions = calculate_volume_fractions_from_u(
                 u_star, csts, bulk_volume_fractions, delta_phi, beta_u=beta_u
             )
             return float(u_star), local_volume_fractions
-        except Exception:
-            pass  # fall through to scan/minimizer fallback
+        u_left *= 1.7
+        u_right *= 1.7
 
-    # 3) Coarse scan to hunt for a sub-interval with a sign change
-    try:
-        u_grid = np.linspace(u_left, u_right, 201)
-        g_values = []
-        for u in u_grid:
-            try:
-                g_values.append(g(u))
-            except Exception:
-                g_values.append(np.nan)
-        g_values = np.asarray(g_values, dtype=float)
+    u_grid = np.linspace(u_left, u_right, 201)
+    g_values = np.array([g(u) for u in u_grid], dtype=float)
+    valid = np.isfinite(g_values)
+    sign_changes = np.flatnonzero(
+        valid[:-1] & valid[1:] & (g_values[:-1] * g_values[1:] < 0)
+    )
+    if len(sign_changes):
+        i = sign_changes[0]
+        u_star = brentq(
+            g, float(u_grid[i]), float(u_grid[i + 1]), xtol=1e-12, rtol=1e-10, maxiter=200
+        )
+    else:
+        if not np.any(valid):
+            raise RuntimeError("Could not find a finite volume-fraction constraint value.")
+        u_star = float(u_grid[valid][np.argmin(np.abs(g_values[valid]))])
 
-        # look for any adjacent sign change
-        valid = np.isfinite(g_values)
-        for i in range(len(u_grid) - 1):
-            if valid[i] and valid[i + 1] and g_values[i] * g_values[i + 1] < 0:
-                a, b = float(u_grid[i]), float(u_grid[i + 1])
-                try:
-                    u_star = brentq(g, a, b, xtol=1e-12, rtol=1e-10, maxiter=200)
-                    local_volume_fractions = calculate_volume_fractions_from_u(
-                        u_star, csts, bulk_volume_fractions, delta_phi, beta_u=beta_u
-                    )
-                    return float(u_star), local_volume_fractions
-                except Exception:
-                    # keep searching
-                    pass
-        # If no sign change anywhere, pick the u with smallest |g(u)|
-        if np.any(valid):
-            idx = np.argmin(np.abs(g_values[valid]))
-            u_star = float(u_grid[valid][idx])
-            local_volume_fractions = calculate_volume_fractions_from_u(
-                u_star, csts, bulk_volume_fractions, delta_phi, beta_u=beta_u
-            )
-            return u_star, local_volume_fractions
-    except Exception:
-        pass
-
-    # 4) Last resort: use u = 0.0 (or the narrower endpoint with smaller |g|)
-    try:
-        candidates = [0.0, u_left, u_right]
-        scores = []
-        for u in candidates:
-            try:
-                scores.append(abs(g(u)))
-            except Exception:
-                scores.append(np.inf)
-        u_star = float(candidates[int(np.argmin(scores))])
-    except Exception:
-        u_star = 0.0
-
-    # This v is still normalized by construction; physics may be slightly off at this point but will not crash.
     local_volume_fractions = calculate_volume_fractions_from_u(
         u_star, csts, bulk_volume_fractions, delta_phi, beta_u=beta_u
     )
@@ -528,102 +518,47 @@ def calculate_equilibrium_fields_at_point(
     eps: float = 1e-12,
 ):
     """Equilibrium point solve returning a labeled dictionary of results."""
-    nsolv = len(bulk_volume_fractions)
-
-    # Defaults (bulk-like) in case everything fails
-    bulk_volume_fractions_normalized = _normalize_bulk_volume_fractions(
-        bulk_volume_fractions
-    )
-
     beta_u = _surface_beta_u_at_ind(csts, grid, ind, eps=eps)
 
-    # 1) u and v at delta_phi_guess
-    try:
-        u_initial, local_volume_fractions_initial = solve_u_equil(
-            csts, bulk_volume_fractions, delta_phi_guess, beta_u=beta_u
-        )
-    except Exception:
-        u_initial, local_volume_fractions_initial = (
-            0.0,
-            bulk_volume_fractions_normalized,
-        )
-
+    _, local_volume_fractions_initial = solve_u_equil(
+        csts, bulk_volume_fractions, delta_phi_guess, beta_u=beta_u
+    )
     local_volume_fractions_initial = _clip_and_normalize_volume_fractions(
         local_volume_fractions_initial
     )
 
-    # 2) dp with v1
-    try:
-        delta_phi_out = solve_dp(
-            csts, D_field, ind, local_volume_fractions_initial, delta_phi_guess, eps=eps
-        )
-    except Exception:
-        delta_phi_out = 0.0
-
-    # 3) final u, v at delta_phi_out
-    try:
-        u_star, local_volume_fractions = solve_u_equil(
-            csts, bulk_volume_fractions, delta_phi_out, beta_u=beta_u
-        )
-    except Exception:
-        u_star, local_volume_fractions = u_initial, local_volume_fractions_initial
-
+    delta_phi_out = solve_dp(
+        csts, D_field, ind, local_volume_fractions_initial, delta_phi_guess, eps=eps
+    )
+    u_star, local_volume_fractions = solve_u_equil(
+        csts, bulk_volume_fractions, delta_phi_out, beta_u=beta_u
+    )
     local_volume_fractions = _clip_and_normalize_volume_fractions(
         local_volume_fractions
     )
 
-    # 4) susceptibilities (guarded)
-    try:
-        alpha_ratio = np.asarray(csts["alpha_ratio"], dtype=float)
-        mu_ratio = np.asarray(csts["mu_ratio"], dtype=float)
-        mu_ratio_pref = np.asarray(csts["mu_ratio_pref"], dtype=float)
-
-        chi_el = float(np.sum(alpha_ratio * local_volume_fractions))
-
-        chi_or = 0.0
-        delta_phi_use = max(float(delta_phi_out), eps)
-        delta_phi_scaled = mu_ratio * delta_phi_use
-        for i in range(nsolv):
-            x = max(delta_phi_scaled[i], eps)
-            if x < 1e-4:
-                term = x / 3.0
-            else:
-                term = 1.0 / np.tanh(x) - 1.0 / x
-            chi_or += (
-                mu_ratio_pref[i]
-                * (1.0 / delta_phi_use)
-                * term
-                * local_volume_fractions[i]
-            )
-    except Exception:
-        chi_el, chi_or = 0.0, 0.0
-
-    # local free-energy density (guarded)
-    try:
-        metric_factor = float(np.asarray(grid["metric_factor"]).flat[ind])
-    except Exception:
-        metric_factor = 1.0
-
-    try:
-        g_local = metric_factor * (
-            csts["g_coeff"] * ((0.5 + chi_el + chi_or) * (delta_phi_out**2))
-            - 2 * np.pi * csts["a_ratio"] * u_star
-            - 2
-            * np.pi
-            * np.sum(
-                (local_volume_fractions - np.asarray(bulk_volume_fractions, float))
-                * csts["scale_a3"]
-            )
-        )
-    except Exception:
-        g_local = 0.0
+    chi_el = calculate_electronic_susceptibility(csts, local_volume_fractions)
+    chi_or = calculate_orientational_susceptibility(
+        csts, local_volume_fractions, delta_phi_out, eps=eps
+    )
+    free_energy_components = _free_energy_components(
+        csts=csts,
+        local_volume_fractions=local_volume_fractions,
+        bulk_volume_fractions=bulk_volume_fractions,
+        chi_or=chi_or,
+        chi_el=chi_el,
+        delta_phi_orient=delta_phi_out,
+        delta_phi_el=delta_phi_out,
+        metric_factor=grid["metric_factor"].flat[ind],
+        beta_u_surface=beta_u,
+    )
 
     return {
         "chi_or": chi_or,
         "chi_el": chi_el,
         "u": float(u_star),
         "delta_phi": float(delta_phi_out),
-        "g_local": float(g_local),
+        "free_energy_components": free_energy_components,
         "local_volume_fractions": local_volume_fractions,
     }
 
@@ -636,7 +571,6 @@ def calculate_nonequilibrium_fields_at_point(
     chi_or,
     chi_el,
     delta_phi_orient,
-    u,
     local_volume_fractions,
     bulk_volume_fractions,
     grid,
@@ -658,50 +592,26 @@ def calculate_nonequilibrium_fields_at_point(
     )
     delta_phi_el_mag = np.sqrt(delta_phi_el_x**2 + delta_phi_el_z**2)
 
-    # Calculate us (non-equilibrium Lagrange multipliers)
-    u_solvent = np.zeros(len(local_volume_fractions))
-    delta_phi_scaled = csts["mu_ratio"] * delta_phi_orient_mag
-    alpha_term = csts["alpha_vol"] * (delta_phi_el_mag**2)
+    beta_u_surface = _surface_beta_u_at_ind(csts, grid, ind)
+    if beta_u_surface is None:
+        beta_u_surface = np.zeros(len(local_volume_fractions))
 
-    for i in range(len(u_solvent)):
-        if bulk_volume_fractions[i] == 0 or local_volume_fractions[i] == 0:
-            u_solvent[i] = 0.0
-            continue
-
-        x = float(delta_phi_scaled[i])  # may be 0
-        # u_i = alpha_term_i - log(local/bulk) - log(x/sinh x)
-        #     = alpha_term_i - log(local/bulk) + log(sinh(x)/x)
-        u_solvent[i] = (
-            float(alpha_term[i])
-            - np.log(float(local_volume_fractions[i]) / float(bulk_volume_fractions[i]))
-            + float(log_sinhc(x))
-        )
-
-    # Free energy density components
-    # g_local: The non-equilibrium free energy density
-    g_local = grid["metric_factor"].flat[ind] * (
-        csts["g_coeff"]
-        * ((0.5 + chi_el) * delta_phi_el_mag**2 + chi_or * delta_phi_orient**2)
-        - 2 * np.pi * np.sum(csts["a_ratio_vs"] * u_solvent * local_volume_fractions)
-        - 2
-        * np.pi
-        * np.sum((local_volume_fractions - bulk_volume_fractions) * csts["scale_a3"])
-    )
-
-    # g_ref: A reference energy density (closest to the equilibrium state of the reactant)
-    g_ref = grid["metric_factor"].flat[ind] * (
-        csts["g_coeff"] * ((0.5 + chi_el + chi_or) * delta_phi_orient**2)
-        - 2 * np.pi * csts["a_ratio"] * u
-        - 2
-        * np.pi
-        * np.sum((local_volume_fractions - bulk_volume_fractions) * csts["scale_a3"])
+    free_energy_components = _free_energy_components(
+        csts=csts,
+        local_volume_fractions=local_volume_fractions,
+        bulk_volume_fractions=bulk_volume_fractions,
+        chi_or=chi_or,
+        chi_el=chi_el,
+        delta_phi_orient=delta_phi_orient,
+        delta_phi_el=delta_phi_el_mag,
+        metric_factor=grid["metric_factor"].flat[ind],
+        beta_u_surface=beta_u_surface,
+        delta_phi_orient_partition=delta_phi_orient_mag,
     )
 
     return {
         "delta_phi_el": delta_phi_el_mag,
-        "g_local": g_local,
-        "g_ref": g_ref,
-        "u_solvent": u_solvent,
+        "free_energy_components": free_energy_components,
     }
 
 
@@ -723,6 +633,12 @@ def _validate_image_charge_alpha(image_charge_alpha: float) -> float:
     return alpha
 
 
+def _validate_reference_model(reference_model: str) -> str:
+    if reference_model not in {"finite_cavity", "legacy"}:
+        raise ValueError("reference_model must be 'finite_cavity' or 'legacy'.")
+    return reference_model
+
+
 def _make_image_charge(ion, image_charge_alpha: float) -> components.Ion:
     alpha = _validate_image_charge_alpha(image_charge_alpha)
     return components.Ion(
@@ -732,13 +648,28 @@ def _make_image_charge(ion, image_charge_alpha: float) -> components.Ion:
     )
 
 
-def _calculate_vacuum_correction(q1, q2, a1, distance_to_electrode_nd):
-    return (
+def _calculate_vacuum_correction(
+    q1, q2, a1, distance_to_electrode_nd, reference_model="finite_cavity"
+):
+    reference_model = _validate_reference_model(reference_model)
+    correction = (
         (q1**2) / (2 * a1)
         - (q1**2) / (8 * distance_to_electrode_nd)
         + (q2**2) / (8 * distance_to_electrode_nd)
         + (q1 * q2) / (4 * distance_to_electrode_nd)
     )
+    if reference_model == "legacy":
+        return correction
+
+    finite_cavity_term = (1 / (8 * distance_to_electrode_nd)) * (
+        (4 * a1 * distance_to_electrode_nd)
+        / (4 * distance_to_electrode_nd**2 - a1**2)
+        - np.log(
+            (2 * distance_to_electrode_nd + a1)
+            / (2 * distance_to_electrode_nd - a1)
+        )
+    )
+    return correction - 0.5 * q2**2 * finite_cavity_term
 
 
 def _make_solvent_arrays(solvents):
@@ -815,9 +746,11 @@ def calculate_equilibrium_fields(
     temperature: float = DEFAULT_TEMP,
     verbose=True,
     surface_length=None,
+    reference_model="finite_cavity",
 ):
     """Calculate equilibrium fields for ion pair."""
     _validate_volume_fractions(bulk_volume_fractions)
+    reference_model = _validate_reference_model(reference_model)
 
     image_charge = _make_image_charge(ion, image_charge_alpha)
     ions = [ion, image_charge]
@@ -875,6 +808,7 @@ def calculate_equilibrium_fields(
     local_volume_fractions_grid = {
         solvent.name: np.zeros_like(sigma) for solvent in solvents
     }
+    component_fields = {name: np.zeros_like(sigma) for name in FREE_ENERGY_COMPONENTS}
     g_local = np.zeros_like(sigma)
     delta_phi_eq = np.zeros_like(sigma)
     eps_eq = np.zeros_like(sigma)
@@ -952,7 +886,10 @@ def calculate_equilibrium_fields(
         eps_xz_eq.flat[idx] = exz
 
         delta_phi_eq.flat[idx] = res["delta_phi"]
-        g_local.flat[idx] = res["g_local"]
+        free_energy_components = res["free_energy_components"]
+        g_local.flat[idx] = sum(free_energy_components.values())
+        for name, value in free_energy_components.items():
+            component_fields[name].flat[idx] = value
 
         # Update guesses for next iteration
         u_guess = res["u"]
@@ -965,17 +902,23 @@ def calculate_equilibrium_fields(
             )
 
     # Vacuum correction
-    vac_corr = _calculate_vacuum_correction(q[0], q[1], a1, distance_to_electrode_nd)
+    vac_corr = _calculate_vacuum_correction(
+        q[0], q[1], a1, distance_to_electrode_nd, reference_model=reference_model
+    )
     vac_corr_dim = vac_corr * csts["g_vac_coeff"]
 
     # Calculate solvation free energy
     kcal_beta = csts["kcal_beta"]
-    sigma_gap = grid["sigma_gap"]
-    tau_gap = grid["tau_gap"]
+    integral_scale = grid["tau_gap"] * grid["sigma_gap"] / kcal_beta
+    energy_contributions = {
+        name: float(trapezoid(trapezoid(field, axis=0), axis=0) * integral_scale)
+        for name, field in component_fields.items()
+    }
+    energy_contributions["reference"] = float(vac_corr_dim / kcal_beta)
     g_solv = (
-        trapezoid(trapezoid(g_local, axis=0), axis=0) * tau_gap * sigma_gap
-        - vac_corr_dim
-    ) / kcal_beta
+        sum(energy_contributions[name] for name in FREE_ENERGY_COMPONENTS)
+        - energy_contributions["reference"]
+    )
 
     fields = {
         "g_local": g_local,
@@ -991,6 +934,7 @@ def calculate_equilibrium_fields(
         "eps_xz_eq": eps_xz_eq,  # ε_xz
         "field_dir_x": field_dir_x,  # D_x/|D|
         "field_dir_z": field_dir_z,  # D_z/|D|
+        **{f"g_{name}_local": field for name, field in component_fields.items()},
     }
 
     return SolvationResult(
@@ -999,6 +943,7 @@ def calculate_equilibrium_fields(
         grid=grid,
         fields=fields,
         volume_fractions=local_volume_fractions_grid,
+        energy_contributions_kcal_mol=energy_contributions,
         metadata={
             "solvents": tuple(solvents),
             "ion": ion,
@@ -1007,6 +952,7 @@ def calculate_equilibrium_fields(
             "temperature": float(temperature),
             "image_charge_alpha": float(image_charge_alpha),
             "surface_length": surface_length,
+            "reference_model": reference_model,
         },
     )
 
@@ -1023,9 +969,11 @@ def calculate_nonequilibrium_fields(
     temperature: float = DEFAULT_TEMP,
     verbose=True,
     surface_length=None,
+    reference_model="finite_cavity",
 ):
     """Calculate nonequilibrium fields for ion pair."""
     _validate_volume_fractions(bulk_volume_fractions)
+    reference_model = _validate_reference_model(reference_model)
 
     initial_image_charge = _make_image_charge(initial_ion, image_charge_alpha)
     final_image_charge = _make_image_charge(final_ion, image_charge_alpha)
@@ -1095,6 +1043,7 @@ def calculate_nonequilibrium_fields(
     local_volume_fractions_grid = {
         solvent.name: np.zeros_like(sigma) for solvent in solvents
     }
+    component_fields = {name: np.zeros_like(sigma) for name in FREE_ENERGY_COMPONENTS}
 
     # Initialize Field Grids
     g_local = np.zeros_like(sigma)
@@ -1188,27 +1137,35 @@ def calculate_nonequilibrium_fields(
             chi_or,
             chi_el,
             delta_phi_value,
-            u_val,
             local_volume_fractions_point,
             bulk_volume_fractions,
             grid,
         )
 
         # Store Non-Equilibrium Fields
-        g_local.flat[idx] = res_noneq["g_local"]
+        free_energy_components = res_noneq["free_energy_components"]
+        g_local.flat[idx] = sum(free_energy_components.values())
         delta_phi_el.flat[idx] = res_noneq["delta_phi_el"]
+        for name, value in free_energy_components.items():
+            component_fields[name].flat[idx] = value
 
     # Vacuum correction (using Product charge)
-    vac_corr = _calculate_vacuum_correction(qf[0], qf[1], a1, distance_to_electrode_nd)
+    vac_corr = _calculate_vacuum_correction(
+        qf[0], qf[1], a1, distance_to_electrode_nd, reference_model=reference_model
+    )
     vac_corr_dim = vac_corr * csts["g_vac_coeff"]
 
     kcal_beta = csts["kcal_beta"]
-    sigma_gap = grid["sigma_gap"]
-    tau_gap = grid["tau_gap"]
+    integral_scale = grid["tau_gap"] * grid["sigma_gap"] / kcal_beta
+    energy_contributions = {
+        name: float(trapezoid(trapezoid(field, axis=0), axis=0) * integral_scale)
+        for name, field in component_fields.items()
+    }
+    energy_contributions["reference"] = float(vac_corr_dim / kcal_beta)
     g_noneq = (
-        trapezoid(trapezoid(g_local, axis=0), axis=0) * tau_gap * sigma_gap
-        - vac_corr_dim
-    ) / kcal_beta
+        sum(energy_contributions[name] for name in FREE_ENERGY_COMPONENTS)
+        - energy_contributions["reference"]
+    )
 
     # Pack fields into dictionary
     fields = {
@@ -1226,6 +1183,7 @@ def calculate_nonequilibrium_fields(
         "eps_xz_eq": eps_xz_eq,
         "field_dir_x": field_dir_x,
         "field_dir_z": field_dir_z,
+        **{f"g_{name}_local": field for name, field in component_fields.items()},
     }
 
     return SolvationResult(
@@ -1234,6 +1192,7 @@ def calculate_nonequilibrium_fields(
         grid=grid,
         fields=fields,
         volume_fractions=local_volume_fractions_grid,
+        energy_contributions_kcal_mol=energy_contributions,
         metadata={
             "solvents": tuple(solvents),
             "initial_ion": initial_ion,
@@ -1243,6 +1202,7 @@ def calculate_nonequilibrium_fields(
             "temperature": float(temperature),
             "image_charge_alpha": float(image_charge_alpha),
             "surface_length": surface_length,
+            "reference_model": reference_model,
         },
     )
 
@@ -1260,6 +1220,7 @@ def calculate_reorganization_energy(
     verbose=True,
     surface_length=None,
     use_product_curve: bool = True,
+    reference_model="finite_cavity",
 ):
     """Calculate reorganization energy for charge transfer.
 
@@ -1290,6 +1251,7 @@ def calculate_reorganization_energy(
         temperature=temperature,
         verbose=verbose,
         surface_length=surface_length,
+        reference_model=reference_model,
     )
     g_noneq = noneq_result.energy_kcal_mol
 
@@ -1304,6 +1266,7 @@ def calculate_reorganization_energy(
         temperature=temperature,
         verbose=verbose,
         surface_length=surface_length,
+        reference_model=reference_model,
     )
     g_eq = eq_result.energy_kcal_mol
 
@@ -1331,6 +1294,7 @@ def calculate_g_curves(
     verbose=True,
     overpotential=0.0,
     surface_length=None,
+    reference_model="finite_cavity",
 ):
     """Calculate free energy curves for reactant and product states along charge transfer reaction coordinate.
 
@@ -1405,6 +1369,7 @@ def calculate_g_curves(
         temperature=temperature,
         verbose=False,
         surface_length=surface_length,
+        reference_model=reference_model,
     ).energy_kcal_mol
 
     g_product_ref = calculate_equilibrium_fields(
@@ -1418,6 +1383,7 @@ def calculate_g_curves(
         temperature=temperature,
         verbose=False,
         surface_length=surface_length,
+        reference_model=reference_model,
     ).energy_kcal_mol
 
     # Initialize reaction coordinate and free energy arrays
@@ -1454,6 +1420,7 @@ def calculate_g_curves(
             temperature=temperature,
             verbose=False,
             surface_length=surface_length,
+            reference_model=reference_model,
         ).energy_kcal_mol
         g_reactant[i] = g_reactant_value - g_reactant_ref
 
@@ -1470,6 +1437,7 @@ def calculate_g_curves(
             temperature=temperature,
             verbose=False,
             surface_length=surface_length,
+            reference_model=reference_model,
         ).energy_kcal_mol
         g_product[i] = g_product_value - g_product_ref
 

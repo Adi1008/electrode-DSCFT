@@ -59,6 +59,7 @@ class SolvationResult:
     grid: Mapping[str, Any]
     fields: Mapping[str, np.ndarray]
     volume_fractions: Mapping[str, np.ndarray]
+    energy_contributions_kcal_mol: Mapping[str, float] = field(default_factory=dict)
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
