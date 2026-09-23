@@ -22,7 +22,7 @@ Additional features include:
 
 ### Requirements
 
-- Python ≥ 3.10
+- Python ≥ 3.11 (the project environment uses Python 3.13)
 - numpy, scipy, matplotlib, tqdm, pyyaml
 
 ### Install from source
@@ -36,8 +36,16 @@ pip install -e .
 Or using `uv`:
 
 ```bash
-uv pip install -e .
+uv sync --locked
+uv pip install --no-deps -e .
 ```
+
+The Python pin and lockfile select a compatible SciPy build. On recent macOS
+versions, the previous Python 3.10 / SciPy 1.15.3 environment can fail during
+import with a `_spropack` / `__thread_bss` binary-loader error, before any DSCFT
+code runs ([upstream report](https://github.com/scipy/scipy/issues/25635)).
+Run the two `uv` commands above to rebuild an older environment using the
+project's Python version, then restart any notebook kernels using it.
 
 ## Quick Start
 
@@ -204,7 +212,13 @@ custom_ion = components.Ion(
 Run the test suite:
 
 ```bash
-pytest tests/
+uv run --locked python -m pytest
+```
+
+To run only the surface-reference checks:
+
+```bash
+uv run --locked python -m pytest tests/test_physics.py -k surface
 ```
 
 ## Contributing
