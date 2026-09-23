@@ -716,7 +716,7 @@ def plot_dielectric_tensor(
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """Plot the field-aligned dielectric components, $\\varepsilon_\\parallel$ and $\\varepsilon_\\perp$."""
+    """Plot dielectric components parallel and normal to the electrode."""
     return _plot_named_fields_from_result(
         result,
         {
@@ -796,15 +796,12 @@ def plot_dielectric_electrode_frame(
     full: bool = False,
     electrode_position: str = "bottom",
 ) -> plt.Figure:
-    """Plot the dielectric tensor rotated into the electrode frame, as normal and parallel components."""
+    """Plot the stored electrode-frame tensor components without rotating twice."""
     return _plot_named_fields_from_result(
         result,
-        lambda f: {
-            r"$\varepsilon_{\perp}$ (normal)": f["eps_par_eq"] * f["field_dir_z"] ** 2
-            + f["eps_perp_eq"] * f["field_dir_x"] ** 2,
-            r"$\varepsilon_{\parallel}$ (parallel)": f["eps_par_eq"]
-            * f["field_dir_x"] ** 2
-            + f["eps_perp_eq"] * f["field_dir_z"] ** 2,
+        {
+            r"$\varepsilon_{\perp}$ (normal)": "eps_perp_eq",
+            r"$\varepsilon_{\parallel}$ (parallel)": "eps_par_eq",
         },
         show_field_direction=show_field_direction,
         quiver_spacing=quiver_spacing,

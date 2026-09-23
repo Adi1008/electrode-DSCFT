@@ -285,3 +285,16 @@ def test_plot_dielectric_electrode_frame_titles_and_colorbar(sample_result):
     ]
     assert fig.axes[-1].get_ylabel() == r"$\varepsilon$"
     plt.close(fig)
+
+
+def test_electrode_frame_does_not_rotate_stored_tensor_twice(sample_result, monkeypatch):
+    """Stored xx and zz already describe the electrode frame."""
+    captured = {}
+    def capture(result, values, **kwargs):
+        captured.update(values)
+    monkeypatch.setattr(plotting, 'plot_fields', capture)
+    plotting.plot_dielectric_electrode_frame(sample_result)
+    np.testing.assert_array_equal(captured[r'$\varepsilon_{\perp}$ (normal)'],
+                                  sample_result.fields['eps_perp_eq'])
+    np.testing.assert_array_equal(captured[r'$\varepsilon_{\parallel}$ (parallel)'],
+                                  sample_result.fields['eps_par_eq'])
