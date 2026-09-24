@@ -13,12 +13,12 @@ EXPECTED_COMPONENT_NAMES = set(physics.FREE_ENERGY_COMPONENTS) | {"reference"}
 
 def _assert_decomposition(result):
     ion = result.metadata.get("ion", result.metadata.get("initial_ion"))
-    image_charge = ion.charge * result.metadata["image_charge_alpha"]
+    image_charge = ion.charge * result.metadata["image_charge_factor"]
     _, _, displacement = physics._calculate_displacement_fields(
         [ion.charge, image_charge], result.grid
     )
     np.testing.assert_allclose(
-        result.fields["delta_phi_eq"] * result.fields["eps_eq"],
+        result.fields["equilibrium_field_magnitude"] * result.fields["eps_eq"],
         displacement,
         rtol=1e-8,
         atol=1e-10,
@@ -93,7 +93,7 @@ def finite_cavity_correction(d_m, a_m):
 
 
 def linear_response_lambda_kcal_mol(
-    delta_q_e, radius_angstrom, distance_angstrom, image_charge_alpha, eps_inf, eps_s
+    delta_q_e, radius_angstrom, distance_angstrom, image_charge_factor, eps_inf, eps_s
 ):
     """Analytic reorganization energy for a uniform linear dielectric.
 
@@ -105,9 +105,9 @@ def linear_response_lambda_kcal_mol(
     d_m = distance_angstrom * 1e-10
     geometry_factor = (
         1.0 / a_m
-        + image_charge_alpha / (2.0 * d_m)
+        + image_charge_factor / (2.0 * d_m)
         - 1.0 / (4.0 * d_m)
-        + image_charge_alpha**2
+        + image_charge_factor**2
         * (1.0 / (4.0 * d_m) - finite_cavity_correction(d_m, a_m))
     )
     lambda_joule = (
@@ -119,7 +119,7 @@ def linear_response_lambda_kcal_mol(
     return lambda_joule * BETA / KCAL_BETA
 
 
-def dscft_lambda_kcal_mol(charge_reactant, charge_product, image_charge_alpha):
+def dscft_lambda_kcal_mol(charge_reactant, charge_product, image_charge_factor):
     """Full DSCFT reorganization energy for the linear test solvent."""
     ion_reactant = components.Ion(
         charge=charge_reactant, radius=ION_RADIUS_ANGSTROM, name="reactant"
@@ -135,7 +135,7 @@ def dscft_lambda_kcal_mol(charge_reactant, charge_product, image_charge_alpha):
         distance_to_electrode=DISTANCE_ANGSTROM,
         sigma_points=GRID_POINTS,
         tau_points=GRID_POINTS,
-        image_charge_alpha=image_charge_alpha,
+        image_charge_factor=image_charge_factor,
         verbose=False,
     )
     return lambda_reorg
@@ -180,13 +180,13 @@ def test_surface_gamma_requires_length():
             3.0,
             sigma_points=10,
             tau_points=10,
-            image_charge_alpha=0.0,
+            image_charge_factor=0.0,
             verbose=False,
         )
 
 
 @pytest.mark.parametrize(
-    "ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_alpha, expected",
+    "ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_factor, expected",
     [
         ("li1", ["meoh"], [1.0], 3, 60, 100, 0.0, -104.3066497452619),
         (
@@ -238,7 +238,7 @@ def test_calculate_equilibrium_solvation_energy(
     distance_to_electrode,
     sigma_points,
     tau_points,
-    image_charge_alpha,
+    image_charge_factor,
     expected,
 ):
     """Equilibrium solvation energies match self-consistent legacy-reference snapshots."""
@@ -251,7 +251,7 @@ def test_calculate_equilibrium_solvation_energy(
         distance_to_electrode,
         sigma_points,
         tau_points,
-        image_charge_alpha=image_charge_alpha,
+        image_charge_factor=image_charge_factor,
         reference_model="legacy",
         verbose=False,
     )
@@ -274,13 +274,13 @@ def test_calculate_nonequilibrium_fields_returns_result():
         distance_to_electrode=3.0,
         sigma_points=10,
         tau_points=10,
-        image_charge_alpha=0.0,
+        image_charge_factor=0.0,
         verbose=False,
     )
 
     assert isinstance(result, SolvationResult)
     assert result.kind == "nonequilibrium"
-    assert "delta_phi_el" in result.fields
+    assert "electronic_field_magnitude" in result.fields
     assert "water" in result.volume_fractions
     _assert_decomposition(result)
 
@@ -298,7 +298,7 @@ def test_pure_solvent_surface_background_cancels_in_both_paths(surface_gamma):
             distance_to_electrode=3.0,
             sigma_points=10,
             tau_points=10,
-            image_charge_alpha=0.0,
+            image_charge_factor=0.0,
             verbose=False,
         )
         results.append(
@@ -320,8 +320,8 @@ def test_pure_solvent_surface_background_cancels_in_both_paths(surface_gamma):
         assert with_surface.energy_contributions_kcal_mol["surface"] == 0.0
         np.testing.assert_array_equal(with_surface.fields["g_surface_local"], 0.0)
         np.testing.assert_allclose(
-            with_surface.fields["delta_phi_eq"],
-            without_surface.fields["delta_phi_eq"],
+            with_surface.fields["equilibrium_field_magnitude"],
+            without_surface.fields["equilibrium_field_magnitude"],
             atol=1e-12,
             rtol=1e-12,
         )
@@ -455,7 +455,7 @@ def test_finite_cavity_reference_is_the_default():
         "distance_to_electrode": 3.0,
         "sigma_points": 10,
         "tau_points": 10,
-        "image_charge_alpha": -1.0,
+        "image_charge_factor": -1.0,
         "verbose": False,
     }
     finite_cavity = physics.calculate_equilibrium_fields(**kwargs)
@@ -483,7 +483,7 @@ def test_invalid_reference_model_raises():
 
 
 @pytest.mark.parametrize(
-    "initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_alpha, use_product_curve, expected",
+    "initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_factor, use_product_curve, expected",
     [
         (
             "li1",
@@ -531,7 +531,7 @@ def test_calculate_reorganization_energy(
     distance_to_electrode,
     sigma_points,
     tau_points,
-    image_charge_alpha,
+    image_charge_factor,
     use_product_curve,
     expected,
 ):
@@ -547,7 +547,7 @@ def test_calculate_reorganization_energy(
         distance_to_electrode,
         sigma_points=sigma_points,
         tau_points=tau_points,
-        image_charge_alpha=image_charge_alpha,
+        image_charge_factor=image_charge_factor,
         reference_model="legacy",
         verbose=False,
         use_product_curve=use_product_curve,
@@ -556,7 +556,7 @@ def test_calculate_reorganization_energy(
 
 
 @pytest.mark.parametrize(
-    "initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, num_points, zeta_range, image_charge_alpha, expected_G_R, expected_G_P",
+    "initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, num_points, zeta_range, image_charge_factor, expected_G_R, expected_G_P",
     [
         (
             "li1",
@@ -592,7 +592,7 @@ def test_calculate_g_curves(
     distance_to_electrode,
     num_points,
     zeta_range,
-    image_charge_alpha,
+    image_charge_factor,
     expected_G_R,
     expected_G_P,
 ):
@@ -608,7 +608,7 @@ def test_calculate_g_curves(
         distance=distance_to_electrode,
         zeta_range=zeta_range,
         num_points=num_points,
-        image_charge_alpha=image_charge_alpha,
+        image_charge_factor=image_charge_factor,
         reference_model="legacy",
         verbose=False,
     )
@@ -658,7 +658,7 @@ def test_local_equilibrium_satisfies_both_constraints(
             grid,
         )
         screening = 1.0 + result["chi_el"] + result["chi_or"]
-        assert result["delta_phi"] * screening == pytest.approx(
+        assert result["field_magnitude"] * screening == pytest.approx(
             magnitude.flat[idx],
             rel=1e-9,
             abs=1e-12,
@@ -668,7 +668,7 @@ def test_local_equilibrium_satisfies_both_constraints(
             result["u"],
             csts,
             bulk,
-            result["delta_phi"],
+            result["field_magnitude"],
             beta_u=beta_u,
         )
         assert abs(residual) < 1e-8
@@ -700,25 +700,25 @@ def test_unchanged_charge_has_zero_reorganization_in_mixture():
 
 
 @pytest.mark.parametrize(
-    ("image_charge_alpha", "rel_tol"),
+    ("image_charge_factor", "rel_tol"),
     [
         (-1.0, 0.01),
         (-0.5, 0.01),
         (0.0, 0.02),
     ],
 )
-def test_marcus_limit_recovered_for_linear_solvent(image_charge_alpha, rel_tol):
+def test_marcus_limit_recovered_for_linear_solvent(image_charge_factor, rel_tol):
     """Reproduce the analytic linear-response lambda for a nearly linear solvent.
 
-    Parametrized across electrode-response strengths alpha_im.
+    Parametrized across electrode-response strengths kappa_im.
     """
     eps_inf, eps_s = bulk_dielectric_constants(LINEAR_SOLVENT)
-    lambda_dscft = dscft_lambda_kcal_mol(1, 0, image_charge_alpha)
+    lambda_dscft = dscft_lambda_kcal_mol(1, 0, image_charge_factor)
     lambda_analytic = linear_response_lambda_kcal_mol(
         1.0,
         ION_RADIUS_ANGSTROM,
         DISTANCE_ANGSTROM,
-        image_charge_alpha,
+        image_charge_factor,
         eps_inf,
         eps_s,
     )
@@ -767,7 +767,7 @@ def test_large_field_orientational_susceptibility_is_warning_free():
         chi_perp, chi_par = physics.calculate_orientational_susceptibility_components(
             csts=csts,
             local_volume_fractions=np.asarray([1.0]),
-            delta_phi=100.0,
+            field_magnitude=100.0,
         )
 
     runtime_warnings = [w for w in caught if issubclass(w.category, RuntimeWarning)]
@@ -817,7 +817,7 @@ def test_weak_field_solves_constitutive_equation(magnitude):
     }
     chi = physics.calculate_orientational_susceptibility(csts, [1.0], magnitude)
     assert chi == pytest.approx(0.01 / 3.0, rel=1e-12)
-    field = physics.solve_dp(
+    field = physics.solve_field_magnitude(
         csts, {"D_x": np.array([magnitude]), "D_z": np.zeros(1)}, 0, [1.0], 1.0
     )
     assert field == pytest.approx(magnitude / (2.0 + 0.01 / 3.0), rel=1e-10, abs=0.0)

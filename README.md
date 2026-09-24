@@ -47,6 +47,26 @@ code runs ([upstream report](https://github.com/scipy/scipy/issues/25635)).
 Run the two `uv` commands above to rebuild an older environment using the
 project's Python version, then restart any notebook kernels using it.
 
+## Notation and field names
+
+The manuscript uses `psi_or` and `psi_el` for electrostatic potentials,
+`Z_or,s` for the orientational partition factor, and `kappa_im` for the image
+coefficient: `q_image = kappa_im * q`. The API parameter is
+`image_charge_factor` (`-1` for a grounded metal, `0` for no image response).
+Molecular polarizability retains `alpha`; solvent volume fractions retain
+`varphi` in the manuscript. Free-energy names are unchanged.
+
+The numerical solver works with **scaled electric-field magnitudes**, not
+potential differences. `field_magnitude` means `|E| / E0`, where
+`E0 = e / (4*pi*epsilon_0*a_tilde**2)` and `a_tilde` is the length scale in
+`result.grid["parameters"]`, in meters. The returned fields are
+`equilibrium_field_magnitude` and, for nonequilibrium states,
+`electronic_field_magnitude`. Signed `grad_psi_or_*` and `grad_psi_el_*`
+variables inside the solver are potential-gradient components, so their
+negatives are electric-field components. `log_z_or` holds `log(Z_or,s)`.
+
+Use `solve_field_magnitude` to solve the local constitutive relation.
+
 ## Quick Start
 
 ### Example 1: Calculate solvation energy for Li⁺ in water near electrode
@@ -68,7 +88,7 @@ result = physics.calculate_equilibrium_fields(
     distance_to_electrode=distance,
     sigma_points=40,
     tau_points=40,
-    image_charge_alpha=-1.0,
+    image_charge_factor=-1.0,
     temperature=298.15,  # Kelvin
     reference_model="finite_cavity",
 )
@@ -107,7 +127,7 @@ lambda_reorg, G_N, G_P = physics.calculate_reorganization_energy(
     ion_product=ionP,
     bulk_volume_fractions=volume_fractions,
     distance_to_electrode=5.0,  # Angstroms
-    image_charge_alpha=-1.0
+    image_charge_factor=-1.0
 )
 
 print(f"Reorganization energy: {lambda_reorg:.2f} kcal/mol")

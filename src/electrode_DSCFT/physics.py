@@ -1,4 +1,12 @@
-"""Physics utilities for electrode-DSCFT calculations."""
+"""Physics utilities for electrode-DSCFT calculations.
+
+The manuscript uses psi for electrostatic potentials and Z_or,s for the
+orientational partition factor. Here, field_magnitude quantities are electric
+field magnitudes divided by E0 = e / (4*pi*epsilon_0*a_tilde**2), not potentials
+or potential differences. grad_psi_* components are signed potential gradients
+in the same field units, so their negatives are electric-field components.
+The image charge is q_image = image_charge_factor * q.
+"""
 
 import numpy as np
 from scipy.integrate import trapezoid
@@ -104,11 +112,11 @@ def _free_energy_components(
     bulk_volume_fractions,
     chi_or,
     chi_el,
-    delta_phi_orient,
-    delta_phi_el,
+    orientational_field_magnitude,
+    electronic_field_magnitude,
     metric_factor,
     beta_u_surface=None,
-    delta_phi_orient_partition=None,
+    orientational_partition_field_magnitude=None,
 ):
     """Return local excess energies relative to the same neutral cavity.
 
@@ -130,9 +138,11 @@ def _free_energy_components(
         reference[reference_active] / bulk[reference_active]
     )
 
-    if delta_phi_orient_partition is None:
-        delta_phi_orient_partition = delta_phi_orient
-    log_q_or = log_sinhc(np.asarray(csts["mu_ratio"]) * delta_phi_orient_partition)
+    if orientational_partition_field_magnitude is None:
+        orientational_partition_field_magnitude = orientational_field_magnitude
+    log_z_or = log_sinhc(
+        np.asarray(csts["mu_ratio"]) * orientational_partition_field_magnitude
+    )
     beta_u_surface = (
         np.zeros_like(local)
         if beta_u_surface is None
@@ -146,24 +156,27 @@ def _free_energy_components(
         * np.pi
         * np.sum(scale_a3 * (local * log_ratio - reference * reference_log_ratio)),
         "orientational": (
-            csts["g_coeff"] * chi_or * delta_phi_orient**2
-            - 2 * np.pi * np.sum(local * scale_a3 * log_q_or)
+            csts["g_coeff"] * chi_or * orientational_field_magnitude**2
+            - 2 * np.pi * np.sum(local * scale_a3 * log_z_or)
         ),
-        "electronic": 0.5 * csts["g_coeff"] * (1.0 + chi_el) * delta_phi_el**2,
+        "electronic": 0.5
+        * csts["g_coeff"]
+        * (1.0 + chi_el)
+        * electronic_field_magnitude**2,
         "surface": 2 * np.pi * np.sum((local - reference) * scale_a3 * beta_u_surface),
     }
     return {name: float(prefactor * value) for name, value in terms.items()}
 
 
 def _log_num_terms_equil(
-    csts, bulk_volume_fractions, delta_phi, u, beta_u=None, eps: float = 1e-12
+    csts, bulk_volume_fractions, field_magnitude, u, beta_u=None, eps: float = 1e-12
 ):
     """Build per-solvent log numerators (equilibrium path).
 
     L_i(u) = log(phi_i)
-           + log( sinh(mu_i * delta_phi) / (mu_i * delta_phi) )
+           + log( sinh(mu_i * field_magnitude) / (mu_i * field_magnitude) )
            - u * scale_v_i
-           + alpha_vol_i * (delta_phi^2)
+           + alpha_vol_i * (field_magnitude^2)
     """
     bulk_volume_fractions_array = np.asarray(bulk_volume_fractions, dtype=float)
 
@@ -173,35 +186,40 @@ def _log_num_terms_equil(
         mask = bulk_volume_fractions_array > 0.0
         log_phi[mask] = np.log(bulk_volume_fractions_array[mask])
 
-    delta_phi_scaled = np.asarray(csts["mu_ratio"], dtype=float) * delta_phi
-    alpha_term = np.asarray(csts["alpha_vol"], dtype=float) * (delta_phi**2)
+    dipole_field_coupling = np.asarray(csts["mu_ratio"], dtype=float) * field_magnitude
+    alpha_term = np.asarray(csts["alpha_vol"], dtype=float) * (field_magnitude**2)
     volume_scale_term = float(u) * np.asarray(csts["scale_v"], dtype=float)
 
     log_terms = (
-        log_phi + log_sinhc(delta_phi_scaled, eps=eps) - volume_scale_term + alpha_term
+        log_phi
+        + log_sinhc(dipole_field_coupling, eps=eps)
+        - volume_scale_term
+        + alpha_term
     )
     if beta_u is not None:
         log_terms = log_terms - beta_u
     return log_terms
 
 
-def volume_fraction_constraint(u, csts, bulk_volume_fractions, delta_phi, beta_u=None):
+def volume_fraction_constraint(
+    u, csts, bulk_volume_fractions, field_magnitude, beta_u=None
+):
     """Root function in u for the constraint sum_i v_i(u) = 1.
 
     We solve: logsumexp(L(u)) = 0, where L(u) are the per-solvent log numerators.
     """
     log_terms = _log_num_terms_equil(
-        csts, bulk_volume_fractions, delta_phi, u, beta_u=beta_u
+        csts, bulk_volume_fractions, field_magnitude, u, beta_u=beta_u
     )
     return logsumexp(log_terms)  # target is 0 (since log(1) = 0)
 
 
 def calculate_volume_fractions_from_u(
-    u, csts, bulk_volume_fractions, delta_phi, beta_u=None
+    u, csts, bulk_volume_fractions, field_magnitude, beta_u=None
 ):
     """Given u, return solvent volume fractions v(u) (sum to 1, each in (0,1))."""
     log_terms = _log_num_terms_equil(
-        csts, bulk_volume_fractions, delta_phi, u, beta_u=beta_u
+        csts, bulk_volume_fractions, field_magnitude, u, beta_u=beta_u
     )
     local_volume_fractions, _ = exp_from_logs(log_terms)
     return _clip_and_normalize_volume_fractions(local_volume_fractions)
@@ -210,7 +228,7 @@ def calculate_volume_fractions_from_u(
 def solve_u_equil(
     csts,
     bulk_volume_fractions,
-    delta_phi,
+    field_magnitude,
     beta_u=None,
     u_left: float = -80.0,
     u_right: float = 80.0,
@@ -224,7 +242,7 @@ def solve_u_equil(
     Normalizing an unconverged solution is never used as a fallback.
     """
     offsets = _log_num_terms_equil(
-        csts, bulk_volume_fractions, delta_phi, 0.0, beta_u=beta_u
+        csts, bulk_volume_fractions, field_magnitude, 0.0, beta_u=beta_u
     )
     scales = np.asarray(csts["scale_v"], dtype=float)
     active = np.asarray(bulk_volume_fractions) > 0.0
@@ -269,8 +287,8 @@ def solve_u_equil(
 def _log_num_terms_noneq(
     csts,
     bulk_volume_fractions,
-    delta_phi_orient,
-    delta_phi_elec,
+    orientational_field_magnitude,
+    electronic_field_magnitude,
     u_or_us,
     beta_u=None,
     eps: float = 1e-12,
@@ -278,9 +296,9 @@ def _log_num_terms_noneq(
     """Non-equilibrium log numerators (separate orientational/electronic fields).
 
     L_i = log(phi_i)
-        + log( sinh(mu_i * delta_phi_orient) / (mu_i * delta_phi_orient) )
+        + log( sinh(mu_i * orientational_field_magnitude) / (mu_i * orientational_field_magnitude) )
         - u*scale_v_i  (or -us_i if you pass per-solvent 'us')
-        + alpha_vol_i * (delta_phi_elec^2)
+        + alpha_vol_i * (electronic_field_magnitude^2)
     """
     bulk_volume_fractions_array = np.asarray(bulk_volume_fractions, dtype=float)
 
@@ -289,8 +307,12 @@ def _log_num_terms_noneq(
         mask = bulk_volume_fractions_array > 0.0
         log_phi[mask] = np.log(bulk_volume_fractions_array[mask])
 
-    delta_phi_scaled = np.asarray(csts["mu_ratio"], dtype=float) * delta_phi_orient
-    alpha_term = np.asarray(csts["alpha_vol"], dtype=float) * (delta_phi_elec**2)
+    dipole_field_coupling = (
+        np.asarray(csts["mu_ratio"], dtype=float) * orientational_field_magnitude
+    )
+    alpha_term = np.asarray(csts["alpha_vol"], dtype=float) * (
+        electronic_field_magnitude**2
+    )
 
     if np.isscalar(u_or_us):
         volume_scale_term = float(u_or_us) * np.asarray(csts["scale_v"], dtype=float)
@@ -298,7 +320,10 @@ def _log_num_terms_noneq(
         volume_scale_term = np.asarray(u_or_us, dtype=float)
 
     log_terms = (
-        log_phi + log_sinhc(delta_phi_scaled, eps=eps) - volume_scale_term + alpha_term
+        log_phi
+        + log_sinhc(dipole_field_coupling, eps=eps)
+        - volume_scale_term
+        + alpha_term
     )
     if beta_u is not None:
         log_terms = log_terms - beta_u
@@ -306,17 +331,23 @@ def _log_num_terms_noneq(
 
 
 def calculate_volume_fractions_from_u_non_eq(
-    u_or_us, csts, bulk_volume_fractions, delta_phi_orient, delta_phi_elec, beta_u=None
+    u_or_us,
+    csts,
+    bulk_volume_fractions,
+    orientational_field_magnitude,
+    electronic_field_magnitude,
+    beta_u=None,
 ):
     """Non-equilibrium volume fractions.
 
-    Using the same (log-domain) structure as equilibrium, just with separate delta_phi_orient and delta_phi_elec in the appropriate places.
+    Use separate orientational and electronic field magnitudes in the same
+    log-domain expression as the equilibrium calculation.
     """
     log_terms = _log_num_terms_noneq(
         csts,
         bulk_volume_fractions,
-        delta_phi_orient,
-        delta_phi_elec,
+        orientational_field_magnitude,
+        electronic_field_magnitude,
         u_or_us,
         beta_u=beta_u,
     )
@@ -324,12 +355,18 @@ def calculate_volume_fractions_from_u_non_eq(
     return _clip_and_normalize_volume_fractions(local_volume_fractions)
 
 
-def solve_dp(
-    csts, D_field, ind, local_volume_fractions, delta_phi_guess, eps: float = 1e-12
+def solve_field_magnitude(
+    csts,
+    D_field,
+    ind,
+    local_volume_fractions,
+    field_magnitude_guess,
+    eps: float = 1e-12,
 ):
-    """Solve h(dp) = dp - rhs(dp) = 0 with a robust bracket (brentq).
+    """Solve the constitutive relation for the scaled electric-field magnitude.
 
-    rhs(dp) = ||D|| / (1 + chi_el(v) + chi_or(v, dp))
+    field_magnitude = ||D|| / (1 + chi_el + chi_or(field_magnitude)).
+    The bracketed solve does not require the supplied field_magnitude_guess.
     """
     D_x = float(D_field["D_x"].flat[ind])
     D_z = float(D_field["D_z"].flat[ind])
@@ -358,11 +395,11 @@ def calculate_electronic_susceptibility(csts, local_volume_fractions):
 
 
 def calculate_orientational_susceptibility(
-    csts, local_volume_fractions, delta_phi, eps: float = 1e-12
+    csts, local_volume_fractions, field_magnitude, eps: float = 1e-12
 ):
     """Orientational susceptibility (vectorized, stable small/large-x branches)."""
     chi_perp, _ = calculate_orientational_susceptibility_components(
-        csts, local_volume_fractions, delta_phi
+        csts, local_volume_fractions, field_magnitude
     )
     return chi_perp
 
@@ -370,24 +407,25 @@ def calculate_orientational_susceptibility(
 def calculate_orientational_susceptibility_components(
     csts,
     local_volume_fractions,
-    delta_phi,
+    field_magnitude,
     eps: float = 1e-12,
     small_x: float = 1e-2,
 ):
     """Return (chi_perp, chi_par) for the orientational response of Langevin dipoles.
 
-    Your existing scalar chi_or corresponds to chi_perp = P/dp where
-        P(dp) = Σ_i [ mu_ratio_pref_i * v_i * L(x_i) ] with x_i = mu_ratio_i * dp
+    The scalar chi_or corresponds to chi_perp = P/E, where E is the scaled
+    field magnitude and
+        P(E) = Σ_i [ mu_ratio_pref_i * v_i * L(x_i) ] with x_i = mu_ratio_i * E
         L(x) = coth(x) - 1/x.
 
     The longitudinal component is
-        chi_par = dP/ddp.
+        chi_par = dP/dE.
     """
     local_volume_fractions = np.asarray(local_volume_fractions, dtype=float)
     mu_ratio = np.asarray(csts["mu_ratio"], dtype=float)
     mu_ratio_pref = np.asarray(csts["mu_ratio_pref"], dtype=float)
 
-    x = mu_ratio * abs(float(delta_phi))
+    x = mu_ratio * abs(float(field_magnitude))
 
     # We need:
     #   chi_perp uses L(x)/x
@@ -464,14 +502,14 @@ def calculate_equilibrium_fields_at_point(
     bulk_volume_fractions,
     D_field,
     ind,
-    delta_phi_guess,
+    field_magnitude_guess,
     grid,
     eps: float = 1e-12,
 ):
     """Solve the local field and composition self-consistently.
 
     For each trial field, equilibrate the composition before evaluating the
-    constitutive relation D = (1 + chi_el + chi_or) * delta_phi. A single
+    constitutive relation D = (1 + chi_el + chi_or) * field_magnitude. A single
     alternating update can leave large residuals in preferentially solvated
     mixtures, even when the guesses come from nearby grid points.
     """
@@ -479,33 +517,35 @@ def calculate_equilibrium_fields_at_point(
     D_mag = float(np.hypot(D_field["D_x"].flat[ind], D_field["D_z"].flat[ind]))
 
     if D_mag == 0.0:
-        delta_phi_out = 0.0
+        field_magnitude_out = 0.0
     elif np.count_nonzero(np.asarray(bulk_volume_fractions) > 0.0) == 1:
         # In a pure solvent the composition is fixed, so no nested solve is needed.
         local = _clip_and_normalize_volume_fractions(bulk_volume_fractions)
-        delta_phi_out = solve_dp(csts, D_field, ind, local, delta_phi_guess, eps=eps)
+        field_magnitude_out = solve_field_magnitude(
+            csts, D_field, ind, local, field_magnitude_guess, eps=eps
+        )
     else:
 
         def constitutive_residual(field_fraction):
-            delta_phi = field_fraction * D_mag
+            field_magnitude = field_fraction * D_mag
             _, local = solve_u_equil(
-                csts, bulk_volume_fractions, delta_phi, beta_u=beta_u
+                csts, bulk_volume_fractions, field_magnitude, beta_u=beta_u
             )
             chi_el = calculate_electronic_susceptibility(csts, local)
             chi_or = calculate_orientational_susceptibility(
-                csts, local, delta_phi, eps=eps
+                csts, local, field_magnitude, eps=eps
             )
             return field_fraction * (1.0 + chi_el + chi_or) - 1.0
 
-        # Nonnegative susceptibilities bracket delta_phi / |D| in [0, 1].
+        # Nonnegative susceptibilities bracket field_magnitude / |D| in [0, 1].
         # Solving for this ratio also controls relative error in weak fields.
         field_fraction = brentq(
             constitutive_residual, 0.0, 1.0, xtol=1e-12, rtol=1e-10, maxiter=200
         )
-        delta_phi_out = float(field_fraction * D_mag)
+        field_magnitude_out = float(field_fraction * D_mag)
 
     u_star, local_volume_fractions = solve_u_equil(
-        csts, bulk_volume_fractions, delta_phi_out, beta_u=beta_u
+        csts, bulk_volume_fractions, field_magnitude_out, beta_u=beta_u
     )
     local_volume_fractions = _clip_and_normalize_volume_fractions(
         local_volume_fractions
@@ -513,7 +553,7 @@ def calculate_equilibrium_fields_at_point(
 
     chi_el = calculate_electronic_susceptibility(csts, local_volume_fractions)
     chi_or = calculate_orientational_susceptibility(
-        csts, local_volume_fractions, delta_phi_out, eps=eps
+        csts, local_volume_fractions, field_magnitude_out, eps=eps
     )
     free_energy_components = _free_energy_components(
         csts=csts,
@@ -521,8 +561,8 @@ def calculate_equilibrium_fields_at_point(
         bulk_volume_fractions=bulk_volume_fractions,
         chi_or=chi_or,
         chi_el=chi_el,
-        delta_phi_orient=delta_phi_out,
-        delta_phi_el=delta_phi_out,
+        orientational_field_magnitude=field_magnitude_out,
+        electronic_field_magnitude=field_magnitude_out,
         metric_factor=grid["metric_factor"].flat[ind],
         beta_u_surface=beta_u,
     )
@@ -531,7 +571,7 @@ def calculate_equilibrium_fields_at_point(
         "chi_or": chi_or,
         "chi_el": chi_el,
         "u": float(u_star),
-        "delta_phi": float(delta_phi_out),
+        "field_magnitude": float(field_magnitude_out),
         "free_energy_components": free_energy_components,
         "local_volume_fractions": local_volume_fractions,
     }
@@ -544,27 +584,22 @@ def calculate_nonequilibrium_fields_at_point(
     ind,
     chi_or,
     chi_el,
-    delta_phi_orient,
+    orientational_field_magnitude,
     local_volume_fractions,
     bulk_volume_fractions,
     grid,
 ):
     """Calculate non-equilibrium field at a point for ion pair, returning a dictionary."""
-    # Calculate displacement fields
-    # Note: delta_phi_orient is the equilibrium displacement of the reactant state (Reference)
-    delta_phi_orient_x = -D_initial["D_x"].flat[ind] / (1 + chi_el + chi_or)
-    delta_phi_orient_z = -D_initial["D_z"].flat[ind] / (1 + chi_el + chi_or)
-    delta_phi_orient_mag = np.sqrt(delta_phi_orient_x**2 + delta_phi_orient_z**2)
+    # Frozen orientational potential gradient from the reactant equilibrium.
+    grad_psi_or_x = -D_initial["D_x"].flat[ind] / (1 + chi_el + chi_or)
+    grad_psi_or_z = -D_initial["D_z"].flat[ind] / (1 + chi_el + chi_or)
+    orientational_gradient_magnitude = np.sqrt(grad_psi_or_x**2 + grad_psi_or_z**2)
 
-    # delta_phi_el is the displacement field responding to the new charge (Product)
-    # but screened by the old solvent structure (frozen chi_or)
-    delta_phi_el_x = -(D_final["D_x"].flat[ind] + chi_or * delta_phi_orient_x) / (
-        1 + chi_el
-    )
-    delta_phi_el_z = -(D_final["D_z"].flat[ind] + chi_or * delta_phi_orient_z) / (
-        1 + chi_el
-    )
-    delta_phi_el_mag = np.sqrt(delta_phi_el_x**2 + delta_phi_el_z**2)
+    # Electronic potential gradient responding to the new charge while the
+    # solvent structure and orientational polarization remain frozen.
+    grad_psi_el_x = -(D_final["D_x"].flat[ind] + chi_or * grad_psi_or_x) / (1 + chi_el)
+    grad_psi_el_z = -(D_final["D_z"].flat[ind] + chi_or * grad_psi_or_z) / (1 + chi_el)
+    electronic_gradient_magnitude = np.sqrt(grad_psi_el_x**2 + grad_psi_el_z**2)
 
     beta_u_surface = _surface_beta_u_at_ind(csts, grid, ind)
     if beta_u_surface is None:
@@ -576,15 +611,15 @@ def calculate_nonequilibrium_fields_at_point(
         bulk_volume_fractions=bulk_volume_fractions,
         chi_or=chi_or,
         chi_el=chi_el,
-        delta_phi_orient=delta_phi_orient,
-        delta_phi_el=delta_phi_el_mag,
+        orientational_field_magnitude=orientational_field_magnitude,
+        electronic_field_magnitude=electronic_gradient_magnitude,
         metric_factor=grid["metric_factor"].flat[ind],
         beta_u_surface=beta_u_surface,
-        delta_phi_orient_partition=delta_phi_orient_mag,
+        orientational_partition_field_magnitude=orientational_gradient_magnitude,
     )
 
     return {
-        "delta_phi_el": delta_phi_el_mag,
+        "electronic_field_magnitude": electronic_gradient_magnitude,
         "free_energy_components": free_energy_components,
     }
 
@@ -607,14 +642,14 @@ def _validate_volume_fractions(bulk_volume_fractions, solvents=None) -> None:
         )
 
 
-def _validate_image_charge_alpha(image_charge_alpha: float) -> float:
+def _validate_image_charge_factor(image_charge_factor: float) -> float:
     try:
-        alpha = float(image_charge_alpha)
+        image_factor = float(image_charge_factor)
     except (TypeError, ValueError) as exc:
-        raise ValueError("image_charge_alpha must be a float in [-1, 1].") from exc
-    if not (-1.0 <= alpha <= 1.0):
-        raise ValueError("image_charge_alpha must be within [-1, 1].")
-    return alpha
+        raise ValueError("image_charge_factor must be a float in [-1, 1].") from exc
+    if not (-1.0 <= image_factor <= 1.0):
+        raise ValueError("image_charge_factor must be within [-1, 1].")
+    return image_factor
 
 
 def _validate_reference_model(reference_model: str) -> str:
@@ -623,12 +658,12 @@ def _validate_reference_model(reference_model: str) -> str:
     return reference_model
 
 
-def _make_image_charge(ion, image_charge_alpha: float) -> components.Ion:
-    alpha = _validate_image_charge_alpha(image_charge_alpha)
+def _make_image_charge(ion, image_charge_factor: float) -> components.Ion:
+    image_factor = _validate_image_charge_factor(image_charge_factor)
     return components.Ion(
-        charge=(alpha * ion.charge),
+        charge=(image_factor * ion.charge),
         radius=ion.radius_angstroms,
-        name=(f"mirror_{ion.name}" if abs(alpha) > 0.0 else None),
+        name=(f"mirror_{ion.name}" if abs(image_factor) > 0.0 else None),
     )
 
 
@@ -728,7 +763,7 @@ def calculate_equilibrium_fields(
     distance_to_electrode,
     sigma_points=40,
     tau_points=40,
-    image_charge_alpha: float = -1.0,
+    image_charge_factor: float = -1.0,
     temperature: float = DEFAULT_TEMP,
     verbose=True,
     surface_length=None,
@@ -743,7 +778,7 @@ def calculate_equilibrium_fields(
     _validate_volume_fractions(bulk_volume_fractions, solvents)
     reference_model = _validate_reference_model(reference_model)
 
-    image_charge = _make_image_charge(ion, image_charge_alpha)
+    image_charge = _make_image_charge(ion, image_charge_factor)
     ions = [ion, image_charge]
 
     # Get solvent properties
@@ -792,7 +827,7 @@ def calculate_equilibrium_fields(
     }
     component_fields = {name: np.zeros_like(sigma) for name in FREE_ENERGY_COMPONENTS}
     g_local = np.zeros_like(sigma)
-    delta_phi_eq = np.zeros_like(sigma)
+    equilibrium_field_magnitude = np.zeros_like(sigma)
     eps_eq = np.zeros_like(sigma)
     eps_op_eq = np.zeros_like(sigma)
     chi_or_eq = np.zeros_like(sigma)
@@ -810,7 +845,7 @@ def calculate_equilibrium_fields(
     D_mag_flat = D_mag.flatten()
     D_sort_indices = np.argsort(D_mag_flat)
 
-    delta_phi_guess = 1e-5
+    field_magnitude_guess = 1e-5
 
     # Main calculation loop
     for i in tqdm(range(len(D_sort_indices)), desc="Calculating", disable=not verbose):
@@ -820,7 +855,7 @@ def calculate_equilibrium_fields(
             bulk_volume_fractions,
             D_initial,
             D_sort_indices[i],
-            delta_phi_guess,
+            field_magnitude_guess,
             grid,
         )
 
@@ -835,13 +870,13 @@ def calculate_equilibrium_fields(
         eps_op_eq.flat[idx] = 1.0 + res["chi_el"]
 
         local_volume_fractions_point = res["local_volume_fractions"]
-        delta_phi_value = res["delta_phi"]
+        field_magnitude_value = res["field_magnitude"]
 
         chi_perp = res["chi_or"]
 
         # Compute chi_parallel from the same local state
         _, chi_par = calculate_orientational_susceptibility_components(
-            csts, local_volume_fractions_point, delta_phi_value
+            csts, local_volume_fractions_point, field_magnitude_value
         )
 
         chi_or_par_eq.flat[idx] = chi_par
@@ -865,14 +900,14 @@ def calculate_equilibrium_fields(
         eps_perp_eq.flat[idx] = ezz
         eps_xz_eq.flat[idx] = exz
 
-        delta_phi_eq.flat[idx] = res["delta_phi"]
+        equilibrium_field_magnitude.flat[idx] = res["field_magnitude"]
         free_energy_components = res["free_energy_components"]
         g_local.flat[idx] = sum(free_energy_components.values())
         for name, value in free_energy_components.items():
             component_fields[name].flat[idx] = value
 
         # Update guess for next iteration
-        delta_phi_guess = res["delta_phi"]
+        field_magnitude_guess = res["field_magnitude"]
 
         # Store volume fractions
         for i_solvent, solvent in enumerate(solvents):
@@ -901,8 +936,8 @@ def calculate_equilibrium_fields(
 
     fields = {
         "g_local": g_local,
-        "delta_phi_eq": delta_phi_eq,
-        "p_or_eq": chi_or_eq * delta_phi_eq,
+        "equilibrium_field_magnitude": equilibrium_field_magnitude,
+        "p_or_eq": chi_or_eq * equilibrium_field_magnitude,
         "eps_eq": eps_eq,
         "eps_op_eq": eps_op_eq,
         "chi_or_eq": chi_or_eq,
@@ -929,7 +964,7 @@ def calculate_equilibrium_fields(
             "bulk_volume_fractions": np.asarray(bulk_volume_fractions, dtype=float),
             "distance_to_electrode": float(distance_to_electrode),
             "temperature": float(temperature),
-            "image_charge_alpha": float(image_charge_alpha),
+            "image_charge_factor": float(image_charge_factor),
             "surface_length": surface_length_angstrom,
             "reference_model": reference_model,
             "solvent_reference": "neutral_cavity_at_same_surface",
@@ -945,7 +980,7 @@ def calculate_nonequilibrium_fields(
     distance_to_electrode,
     sigma_points=40,
     tau_points=40,
-    image_charge_alpha: float = -1.0,
+    image_charge_factor: float = -1.0,
     temperature: float = DEFAULT_TEMP,
     verbose=True,
     surface_length=None,
@@ -959,8 +994,8 @@ def calculate_nonequilibrium_fields(
     _validate_volume_fractions(bulk_volume_fractions, solvents)
     reference_model = _validate_reference_model(reference_model)
 
-    initial_image_charge = _make_image_charge(initial_ion, image_charge_alpha)
-    final_image_charge = _make_image_charge(final_ion, image_charge_alpha)
+    initial_image_charge = _make_image_charge(initial_ion, image_charge_factor)
+    final_image_charge = _make_image_charge(final_ion, image_charge_factor)
     ions_reactant = [initial_ion, initial_image_charge]
     ions_product = [final_ion, final_image_charge]
 
@@ -1021,8 +1056,8 @@ def calculate_nonequilibrium_fields(
 
     # Initialize Field Grids
     g_local = np.zeros_like(sigma)
-    delta_phi_eq = np.zeros_like(sigma)
-    delta_phi_el = np.zeros_like(sigma)
+    equilibrium_field_magnitude = np.zeros_like(sigma)
+    electronic_field_magnitude = np.zeros_like(sigma)
     eps_eq = np.zeros_like(sigma)
     eps_op_eq = np.zeros_like(sigma)
     chi_or_eq = np.zeros_like(sigma)
@@ -1038,7 +1073,7 @@ def calculate_nonequilibrium_fields(
     D_mag_flat = D_mag.flatten()
     D_sort_indices = np.argsort(D_mag_flat)
 
-    delta_phi_guess = 1e-10
+    field_magnitude_guess = 1e-10
 
     # Main calculation loop
     for i in tqdm(range(len(D_sort_indices)), desc="Calculating", disable=not verbose):
@@ -1051,28 +1086,28 @@ def calculate_nonequilibrium_fields(
             bulk_volume_fractions,
             D_initial,
             idx,
-            delta_phi_guess,
+            field_magnitude_guess,
             grid,
         )
 
         # Unpack Equilibrium Results
         chi_or = res_eq["chi_or"]
         chi_el = res_eq["chi_el"]
-        delta_phi_value = res_eq["delta_phi"]
+        field_magnitude_value = res_eq["field_magnitude"]
         local_volume_fractions_point = res_eq["local_volume_fractions"]
 
         # Update guess
-        delta_phi_guess = delta_phi_value
+        field_magnitude_guess = field_magnitude_value
 
         # Store Equilibrium Fields
         chi_or_eq.flat[idx] = chi_or
         chi_el_eq.flat[idx] = chi_el
-        delta_phi_eq.flat[idx] = delta_phi_value
+        equilibrium_field_magnitude.flat[idx] = field_magnitude_value
         eps_eq.flat[idx] = 1.0 + chi_el + chi_or
         eps_op_eq.flat[idx] = 1.0 + chi_el
 
         _, chi_par = calculate_orientational_susceptibility_components(
-            csts, local_volume_fractions_point, delta_phi_value
+            csts, local_volume_fractions_point, field_magnitude_value
         )
         chi_or_par_eq.flat[idx] = chi_par
 
@@ -1105,7 +1140,7 @@ def calculate_nonequilibrium_fields(
             idx,
             chi_or,
             chi_el,
-            delta_phi_value,
+            field_magnitude_value,
             local_volume_fractions_point,
             bulk_volume_fractions,
             grid,
@@ -1114,7 +1149,7 @@ def calculate_nonequilibrium_fields(
         # Store Non-Equilibrium Fields
         free_energy_components = res_noneq["free_energy_components"]
         g_local.flat[idx] = sum(free_energy_components.values())
-        delta_phi_el.flat[idx] = res_noneq["delta_phi_el"]
+        electronic_field_magnitude.flat[idx] = res_noneq["electronic_field_magnitude"]
         for name, value in free_energy_components.items():
             component_fields[name].flat[idx] = value
 
@@ -1139,9 +1174,9 @@ def calculate_nonequilibrium_fields(
     # Pack fields into dictionary
     fields = {
         "g_local": g_local,
-        "delta_phi_eq": delta_phi_eq,
-        "delta_phi_el": delta_phi_el,
-        "p_or_eq": chi_or_eq * delta_phi_eq,
+        "equilibrium_field_magnitude": equilibrium_field_magnitude,
+        "electronic_field_magnitude": electronic_field_magnitude,
+        "p_or_eq": chi_or_eq * equilibrium_field_magnitude,
         "eps_eq": eps_eq,
         "eps_op_eq": eps_op_eq,
         "chi_or_eq": chi_or_eq,
@@ -1169,7 +1204,7 @@ def calculate_nonequilibrium_fields(
             "bulk_volume_fractions": np.asarray(bulk_volume_fractions, dtype=float),
             "distance_to_electrode": float(distance_to_electrode),
             "temperature": float(temperature),
-            "image_charge_alpha": float(image_charge_alpha),
+            "image_charge_factor": float(image_charge_factor),
             "surface_length": surface_length_angstrom,
             "reference_model": reference_model,
             "solvent_reference": "neutral_cavity_at_same_surface",
@@ -1185,7 +1220,7 @@ def calculate_reorganization_energy(
     distance_to_electrode,
     sigma_points=40,
     tau_points=40,
-    image_charge_alpha: float = -1.0,
+    image_charge_factor: float = -1.0,
     temperature: float = DEFAULT_TEMP,
     verbose=True,
     surface_length=None,
@@ -1217,7 +1252,7 @@ def calculate_reorganization_energy(
         distance_to_electrode,
         sigma_points,
         tau_points,
-        image_charge_alpha,
+        image_charge_factor,
         temperature=temperature,
         verbose=verbose,
         surface_length=surface_length,
@@ -1232,7 +1267,7 @@ def calculate_reorganization_energy(
         distance_to_electrode,
         sigma_points,
         tau_points,
-        image_charge_alpha,
+        image_charge_factor,
         temperature=temperature,
         verbose=verbose,
         surface_length=surface_length,
@@ -1259,7 +1294,7 @@ def calculate_g_curves(
     zeta_range=(-0.5, 1.5),
     sigma_points=40,
     tau_points=40,
-    image_charge_alpha: float = -1.0,
+    image_charge_factor: float = -1.0,
     temperature: float = DEFAULT_TEMP,
     verbose=True,
     overpotential=0.0,
@@ -1297,7 +1332,7 @@ def calculate_g_curves(
         Grid points in sigma direction (default: 40)
     tau_points : int, optional
         Grid points in tau direction (default: 40)
-    image_charge_alpha : float, optional
+    image_charge_factor : float, optional
         Effective image charge scaling in [-1, 1] (default: -1.0)
     verbose : bool, optional
         Show progress information (default: True)
@@ -1335,7 +1370,7 @@ def calculate_g_curves(
         distance,
         sigma_points,
         tau_points,
-        image_charge_alpha,
+        image_charge_factor,
         temperature=temperature,
         verbose=False,
         surface_length=surface_length,
@@ -1349,7 +1384,7 @@ def calculate_g_curves(
         distance,
         sigma_points,
         tau_points,
-        image_charge_alpha,
+        image_charge_factor,
         temperature=temperature,
         verbose=False,
         surface_length=surface_length,
@@ -1386,7 +1421,7 @@ def calculate_g_curves(
             distance,
             sigma_points,
             tau_points,
-            image_charge_alpha,
+            image_charge_factor,
             temperature=temperature,
             verbose=False,
             surface_length=surface_length,
@@ -1403,7 +1438,7 @@ def calculate_g_curves(
             distance,
             sigma_points,
             tau_points,
-            image_charge_alpha,
+            image_charge_factor,
             temperature=temperature,
             verbose=False,
             surface_length=surface_length,
