@@ -52,7 +52,13 @@ class VolumeFractionAccessor(Mapping[str, np.ndarray]):
 
 @dataclass(frozen=True)
 class SolvationResult:
-    """Standardized container for a solvation-state calculation."""
+    """Standardized container for a solvation-state calculation.
+
+    energy_contributions_kcal_mol sums directly to energy_kcal_mol: the
+    'field' term includes the vacuum reference stored in metadata as
+    'vacuum_reference_kcal_mol'. Local g_field_local and g_local grids are
+    metric-weighted densities before that analytic vacuum subtraction.
+    """
 
     kind: Literal["equilibrium", "nonequilibrium"]
     energy_kcal_mol: float

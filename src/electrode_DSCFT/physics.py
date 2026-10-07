@@ -24,7 +24,8 @@ FREE_ENERGY_COMPONENTS = (
     "translation",
     "mixing",
     "orientational",
-    "electronic",
+    "polarization",
+    "field",
     "surface",
 )
 
@@ -121,7 +122,8 @@ def _free_energy_components(
     """Return local excess energies relative to the same neutral cavity.
 
     Subtract the wall-equilibrated solvent background before applying the
-    metric and integrating. The vacuum electrostatic reference is separate.
+    metric and integrating. The field density is the screened field energy;
+    its analytic vacuum reference is subtracted only after integration.
     Without surface affinity the solvent reference is the bulk composition.
     """
     local = np.asarray(local_volume_fractions, dtype=float)
@@ -159,10 +161,11 @@ def _free_energy_components(
             csts["g_coeff"] * chi_or * orientational_field_magnitude**2
             - 2 * np.pi * np.sum(local * scale_a3 * log_z_or)
         ),
-        "electronic": 0.5
+        "polarization": 0.5
         * csts["g_coeff"]
-        * (1.0 + chi_el)
+        * chi_el
         * electronic_field_magnitude**2,
+        "field": 0.5 * csts["g_coeff"] * electronic_field_magnitude**2,
         "surface": 2 * np.pi * np.sum((local - reference) * scale_a3 * beta_u_surface),
     }
     return {name: float(prefactor * value) for name, value in terms.items()}
@@ -772,8 +775,9 @@ def calculate_equilibrium_fields(
     """Calculate equilibrium fields and excess solvation energy.
 
     Energy components subtract the solvent at zero ion charge in the same
-    cavity and surface potential. The 'reference' contribution remains the
-    vacuum electrostatic subtraction selected by reference_model.
+    cavity and surface potential. The 'field' contribution includes the
+    vacuum subtraction selected by reference_model. All contributions add
+    directly to the total; the vacuum reference is recorded in metadata.
     """
     _validate_volume_fractions(bulk_volume_fractions, solvents)
     reference_model = _validate_reference_model(reference_model)
@@ -928,11 +932,8 @@ def calculate_equilibrium_fields(
         name: float(trapezoid(trapezoid(field, axis=0), axis=0) * integral_scale)
         for name, field in component_fields.items()
     }
-    energy_contributions["reference"] = float(vac_corr_dim / kcal_beta)
-    g_solv = (
-        sum(energy_contributions[name] for name in FREE_ENERGY_COMPONENTS)
-        - energy_contributions["reference"]
-    )
+    energy_contributions["field"] -= float(vac_corr_dim / kcal_beta)
+    g_solv = sum(energy_contributions.values())
 
     fields = {
         "g_local": g_local,
@@ -967,6 +968,7 @@ def calculate_equilibrium_fields(
             "image_charge_factor": float(image_charge_factor),
             "surface_length": surface_length_angstrom,
             "reference_model": reference_model,
+            "vacuum_reference_kcal_mol": float(vac_corr_dim / kcal_beta),
             "solvent_reference": "neutral_cavity_at_same_surface",
         },
     )
@@ -990,6 +992,8 @@ def calculate_nonequilibrium_fields(
 
     The solvent energy reference is the equilibrium zero-charge profile in
     the initial cavity, at the same surface potential as the frozen state.
+    Polarization uses this state's frozen composition and relaxed electronic
+    field. The 'field' contribution already includes the vacuum subtraction.
     """
     _validate_volume_fractions(bulk_volume_fractions, solvents)
     reference_model = _validate_reference_model(reference_model)
@@ -1165,11 +1169,8 @@ def calculate_nonequilibrium_fields(
         name: float(trapezoid(trapezoid(field, axis=0), axis=0) * integral_scale)
         for name, field in component_fields.items()
     }
-    energy_contributions["reference"] = float(vac_corr_dim / kcal_beta)
-    g_noneq = (
-        sum(energy_contributions[name] for name in FREE_ENERGY_COMPONENTS)
-        - energy_contributions["reference"]
-    )
+    energy_contributions["field"] -= float(vac_corr_dim / kcal_beta)
+    g_noneq = sum(energy_contributions.values())
 
     # Pack fields into dictionary
     fields = {
@@ -1207,6 +1208,7 @@ def calculate_nonequilibrium_fields(
             "image_charge_factor": float(image_charge_factor),
             "surface_length": surface_length_angstrom,
             "reference_model": reference_model,
+            "vacuum_reference_kcal_mol": float(vac_corr_dim / kcal_beta),
             "solvent_reference": "neutral_cavity_at_same_surface",
         },
     )
@@ -1226,10 +1228,19 @@ def calculate_reorganization_energy(
     surface_length=None,
     use_product_curve: bool = True,
     reference_model="finite_cavity",
+    return_components: bool = False,
 ):
     """Calculate reorganization energy for charge transfer.
 
     Set use_product_curve=False to compute on the reactant curve.
+    By default return (lambda, G_noneq, G_eq), in kcal/mol. With
+    return_components=True, append a dictionary of component differences.
+    On the product curve these are G_i(P|R) - G_i(P|P), with the product
+    cavity used for both states. Composition and permanent orientations
+    are frozen in P|R while electronic polarization relaxes. The common
+    vacuum reference cancels in the field difference. These coupled
+    contributions may have either sign, including polarization, even though
+    each state's polarization energy is nonnegative.
     """
     _validate_volume_fractions(bulk_volume_fractions, solvents)
 
@@ -1281,6 +1292,15 @@ def calculate_reorganization_energy(
         print(f"{eq_label} = {g_eq} kcal/mol")
         print(f"lambda = {lambda_reorg} kcal/mol")
 
+    if return_components:
+        contributions = {
+            name: (
+                noneq_result.energy_contributions_kcal_mol[name]
+                - eq_result.energy_contributions_kcal_mol[name]
+            )
+            for name in FREE_ENERGY_COMPONENTS
+        }
+        return lambda_reorg, g_noneq, g_eq, contributions
     return lambda_reorg, g_noneq, g_eq
 
 

@@ -98,10 +98,38 @@ print(result.energy_contributions_kcal_mol)
 ```
 
 The returned `SolvationResult` separates the total into `translation`, `mixing`,
-`orientational`, `electronic`, `surface`, and `reference` contributions. The
-first five terms are added and the vacuum `reference` term is subtracted. Local
-metric-weighted contribution fields are available in `result.fields`, such as
-`result.fields["g_surface_local"]`.
+`orientational`, `polarization`, `field`, and `surface` contributions. They sum
+directly to `energy_kcal_mol`:
+
+$$G_{\rm solv}=G_{\rm t}+G_{\rm m}+G_{\rm or}+G_{\rm p}+G_{\rm field}+G_{\rm surf}.$$
+
+The electronic polarization term is the nonnegative harmonic cost of deforming
+molecular electron clouds,
+
+$$G_{\rm p}=\frac{\epsilon_0}{2}\int_{\mathcal S}\chi_{\rm el}|E_{\rm el}|^2\,dV
+=\frac12\int_{\mathcal S}\sum_s n_s\alpha_s|E_{\rm el}|^2\,dV
+=\int_{\mathcal S}\sum_s n_s\frac{|p_s|^2}{2\alpha_s}\,dV,$$
+
+where $n_s=\varphi_s/v_s$, $\epsilon_0\chi_{\rm el}=\sum_s n_s\alpha_s$, and
+$p_s=\alpha_s E_{\rm el}$. A species with zero polarizability contributes zero.
+This term does not include the full electrostatic benefit of inducing dipoles.
+The excess electrostatic field term is
+
+$$G_{\rm field}=\frac{\epsilon_0}{2}\int_{\mathcal S}|E_{\rm el}|^2\,dV-G_{\rm ref}.$$
+
+Here $E_{\rm el}$ is the solvent-screened field, including permanent and induced
+polarization and the electrode geometry, not the unscreened vacuum field.
+Thus $G_{\rm p}+G_{\rm field}=G_{\rm el}-G_{\rm ref}$ in the former convention.
+The translation, mixing, and orientational definitions, integration domain,
+solvent references, prescribed-displacement approximation, and total energies
+are unchanged. Surface affinity retains its neutral-solvent background subtraction.
+
+The old `electronic` and `reference` contribution keys are replaced by
+`polarization` and `field`. The vacuum reference is available for diagnostics as
+`result.metadata["vacuum_reference_kcal_mol"]`; do not subtract it again.
+Local metric-weighted fields include `g_polarization_local`, `g_field_local`,
+and `g_surface_local`. The `g_field_local` and summed `g_local` grids are
+**before** the analytic vacuum subtraction, which is applied after integration.
 
 The default `reference_model="finite_cavity"` includes the finite-cavity
 image-field correction. Use `reference_model="legacy"` for comparison with
@@ -121,17 +149,31 @@ solvents = [components.Solvent("water"), components.Solvent("mecn")]
 volume_fractions = [0.5, 0.5]
 
 # Calculate reorganization energy
-lambda_reorg, G_N, G_P = physics.calculate_reorganization_energy(
+lambda_reorg, G_N, G_P, lambda_components = physics.calculate_reorganization_energy(
     solvents=solvents,
     ion_reactant=ionR,
     ion_product=ionP,
     bulk_volume_fractions=volume_fractions,
     distance_to_electrode=5.0,  # Angstroms
-    image_charge_factor=-1.0
+    image_charge_factor=-1.0,
+    return_components=True,
 )
 
 print(f"Reorganization energy: {lambda_reorg:.2f} kcal/mol")
+print(lambda_components)
 ```
+
+By default the function still returns `(lambda_reorg, G_N, G_P)`.
+With `return_components=True`, the fourth item contains the signed differences
+$\lambda_i=G_i(P|R)-G_i(P|P)$, which sum to the total reorganization energy.
+This includes `polarization` and `field` (and `surface` when present).
+In $P|R$, the product charge acts on the frozen reactant composition and
+permanent-dipole orientations, while electronic polarization relaxes.
+Each term uses the composition and electronic field of its own state.
+Both states use the product cavity by default, so the common vacuum reference
+cancels in `field`. Although each state's polarization energy is nonnegative,
+individual lambda contributions can have either sign; they are coupled
+contributions to a free-energy difference, not independent positive relaxation costs.
 
 ### Example 3: Visualize dielectric fields
 
@@ -228,6 +270,26 @@ custom_ion = components.Ion(
 - `calculate_g_curves()` - Generate free energy curves along reaction coordinate
 
 ## Testing
+
+### Grid convergence benchmark
+
+To measure solvation-energy convergence and wall time for a 50:50
+water/acetonitrile mixture around a +1 ion near a metallic electrode:
+
+```bash
+MPLCONFIGDIR=/tmp/dscft-mpl XDG_CACHE_HOME=/tmp/dscft-cache .venv/bin/python scripts/grid_convergence.py --rectangular
+MPLCONFIGDIR=/tmp/dscft-mpl XDG_CACHE_HOME=/tmp/dscft-cache .venv/bin/python scripts/plot_grid_convergence.py
+```
+
+The default sweep covers 15×15 through 400×400 using the production solver.
+Results, timings, numerical checks, a CSV table, a methods report, and PNG/PDF/SVG
+plots are saved under `explorations/grid_convergence/` (ignored by Git).
+The runner checkpoints each solve and resumes matching results. Use `--output`
+for a separate run, and pass that directory to the plotter with `--input`.
+The report distinguishes total-energy convergence from convergence of individual
+energy contributions and estimates the remaining error of the finest grid.
+
+### Unit tests
 
 Run the test suite:
 

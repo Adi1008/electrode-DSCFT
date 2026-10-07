@@ -8,7 +8,9 @@ from scipy.integrate import trapezoid
 
 from electrode_DSCFT import SolvationResult, components, constants, geometry, physics
 
-EXPECTED_COMPONENT_NAMES = set(physics.FREE_ENERGY_COMPONENTS) | {"reference"}
+EXPECTED_COMPONENT_NAMES = {
+    "translation", "mixing", "orientational", "polarization", "field", "surface"
+}
 
 
 def _assert_decomposition(result):
@@ -40,13 +42,49 @@ def _assert_decomposition(result):
             trapezoid(trapezoid(result.fields[f"g_{name}_local"], axis=0), axis=0)
             * integral_scale
         )
-        assert np.isclose(contributions[name], integrated / kcal_beta)
+        expected = integrated / kcal_beta
+        if name == "field":
+            expected -= result.metadata["vacuum_reference_kcal_mol"]
+        assert contributions[name] == pytest.approx(expected, abs=1e-10)
 
-    reconstructed = (
-        sum(contributions[name] for name in physics.FREE_ENERGY_COMPONENTS)
-        - contributions["reference"]
+    assert result.energy_kcal_mol == pytest.approx(sum(contributions.values()), abs=1e-10)
+
+    # Check the molecular harmonic cost in physical units, using this state's
+    # composition and screened field (the relaxed electronic field for P|R).
+    a_tilde = result.grid["parameters"]["a_tilde"]
+    e0 = constants.E / (4 * np.pi * constants.EPSILON_0 * a_tilde**2)
+    field = e0 * result.fields.get(
+        "electronic_field_magnitude", result.fields["equilibrium_field_magnitude"]
     )
-    assert np.isclose(result.energy_kcal_mol, reconstructed)
+    density_p = sum(
+        0.5 * result.volume_fractions[s.name] / s.molecular_volume_si
+        * s.polarizability_si * field**2
+        for s in result.metadata["solvents"]
+    )
+    density_field = 0.5 * constants.EPSILON_0 * field**2
+    jacobian = (
+        2 * np.pi * (result.grid["parameters"]["f"] * a_tilde)**3
+        * result.grid["metric_factor"]
+    )
+    beta = constants.calculate_beta(result.metadata["temperature"])
+    np.testing.assert_allclose(
+        result.fields["g_polarization_local"], beta * jacobian * density_p,
+        rtol=1e-12, atol=1e-12,
+    )
+    np.testing.assert_allclose(
+        result.fields["g_field_local"], beta * jacobian * density_field,
+        rtol=1e-12, atol=1e-12,
+    )
+    assert contributions["polarization"] >= 0.0
+    # Independently reconstruct the former combined electronic integral.
+    old_electronic = (
+        trapezoid(trapezoid(
+            beta * jacobian * (density_p + density_field), axis=0
+        ), axis=0) * integral_scale / kcal_beta
+    )
+    assert contributions["polarization"] + contributions["field"] == pytest.approx(
+        old_electronic - result.metadata["vacuum_reference_kcal_mol"], abs=1e-10
+    )
 
 
 E = constants.E
@@ -463,8 +501,8 @@ def test_finite_cavity_reference_is_the_default():
 
     assert finite_cavity.metadata["reference_model"] == "finite_cavity"
     assert (
-        finite_cavity.energy_contributions_kcal_mol["reference"]
-        < legacy.energy_contributions_kcal_mol["reference"]
+        finite_cavity.metadata["vacuum_reference_kcal_mol"]
+        < legacy.metadata["vacuum_reference_kcal_mol"]
     )
     assert finite_cavity.energy_kcal_mol > legacy.energy_kcal_mol
 
@@ -878,3 +916,100 @@ def test_duplicate_solvent_names_cannot_overwrite_composition_fields():
         physics.calculate_equilibrium_fields(
             solvents, components.Ion("li1"), [0.5, 0.5], 3.0
         )
+
+
+@pytest.mark.parametrize(
+    "model,gamma,kind,total,unchanged",
+    [
+        ("legacy", 0.0, "equilibrium", -60.570422200273946,
+         [-0.021837247985532982, 0.16801437978907058, 3.68521041865733, 0.0]),
+        ("legacy", 0.0, "nonequilibrium", -41.84031593780981,
+         [-0.6997782828504374, 1.9228721621763012, 12.68989169158538, 0.0]),
+        ("finite_cavity", -0.5, "equilibrium", -60.50554807968742,
+         [-0.002306359462367497, 0.11738019969102353, 3.7306161322272238, 0.02475718779080003]),
+        ("finite_cavity", -0.5, "nonequilibrium", -41.65900346599017,
+         [-0.6386481810715328, 1.8357568990552078, 12.841546909679906, -0.0683409020766585]),
+    ],
+)
+def test_regrouping_preserves_existing_energies(model, gamma, kind, total, unchanged):
+    """Preserve pre-regrouping snapshots, including the surface background."""
+    kwargs = dict(
+        solvents=[components.Solvent("water", surface_gamma=gamma), components.Solvent("mecn")],
+        bulk_volume_fractions=[0.3, 0.7], distance_to_electrode=5.0,
+        sigma_points=10, tau_points=10, surface_length=2.0,
+        reference_model=model, verbose=False,
+    )
+    reactant = components.Ion(charge=2, radius=2.0)
+    product = components.Ion(charge=1, radius=2.0)
+    if kind == "equilibrium":
+        result = physics.calculate_equilibrium_fields(ion=product, **kwargs)
+    else:
+        result = physics.calculate_nonequilibrium_fields(
+            initial_ion=reactant, final_ion=product, **kwargs
+        )
+    assert result.energy_kcal_mol == pytest.approx(total, rel=0, abs=1e-10)
+    for name, expected in zip(("translation", "mixing", "orientational", "surface"), unchanged):
+        assert result.energy_contributions_kcal_mol[name] == pytest.approx(expected, rel=0, abs=1e-10)
+    _assert_decomposition(result)
+
+
+@pytest.mark.parametrize("use_product_curve", [True, False])
+@pytest.mark.parametrize("reference_model", ["legacy", "finite_cavity"])
+def test_reorganization_components_use_each_state(use_product_curve, reference_model):
+    """Signed component differences use one cavity and cancel the vacuum reference."""
+    reactant = components.Ion(charge=1.1, radius=1.5)
+    product = components.Ion(charge=1.0, radius=2.0)
+    kwargs = dict(
+        solvents=[components.Solvent("water", surface_gamma=-0.5), components.Solvent("mecn")],
+        bulk_volume_fractions=[0.3, 0.7], distance_to_electrode=5.0,
+        sigma_points=8, tau_points=8, surface_length=2.0,
+        reference_model=reference_model, verbose=False,
+    )
+    lam, g_noneq, g_eq, terms = physics.calculate_reorganization_energy(
+        ion_reactant=reactant, ion_product=product,
+        use_product_curve=use_product_curve, return_components=True, **kwargs
+    )
+    curve = product if use_product_curve else reactant
+    frozen_charge = reactant.charge if use_product_curve else product.charge
+    frozen = components.Ion(charge=frozen_charge, radius=curve.radius_angstroms)
+    noneq = physics.calculate_nonequilibrium_fields(initial_ion=frozen, final_ion=curve, **kwargs)
+    eq = physics.calculate_equilibrium_fields(ion=curve, **kwargs)
+    assert g_noneq == noneq.energy_kcal_mol
+    assert g_eq == eq.energy_kcal_mol
+    assert set(terms) == EXPECTED_COMPONENT_NAMES
+    assert sum(terms.values()) == pytest.approx(lam, abs=1e-10)
+    for name in terms:
+        assert terms[name] == pytest.approx(
+            noneq.energy_contributions_kcal_mol[name] - eq.energy_contributions_kcal_mol[name], abs=1e-10
+        )
+    assert noneq.metadata["vacuum_reference_kcal_mol"] == eq.metadata["vacuum_reference_kcal_mol"]
+    scale = eq.grid["sigma_gap"] * eq.grid["tau_gap"] / constants.calculate_kcalbeta()
+    field_difference = noneq.fields["g_field_local"] - eq.fields["g_field_local"]
+    assert terms["field"] == pytest.approx(
+        trapezoid(trapezoid(field_difference, axis=0), axis=0) * scale, abs=1e-10
+    )
+    if use_product_curve:
+        assert terms["polarization"] < 0.0
+        assert terms["field"] < 0.0
+    _assert_decomposition(noneq)
+    _assert_decomposition(eq)
+
+
+def test_zero_polarizability_has_zero_polarization():
+    """A permanent-dipole solvent can screen the field without electronic polarization."""
+    kwargs = dict(
+        solvents=[components.Solvent(name="nonpolarizable", molecular_volume=30,
+                                     dipole_moment=1.8, polarizability=0)],
+        bulk_volume_fractions=[1.0], distance_to_electrode=5.0,
+        sigma_points=8, tau_points=8, verbose=False,
+    )
+    product = components.Ion(charge=1, radius=2.0)
+    for result in (
+        physics.calculate_equilibrium_fields(ion=product, **kwargs),
+        physics.calculate_nonequilibrium_fields(
+            initial_ion=components.Ion(charge=1.1, radius=2.0), final_ion=product, **kwargs
+        ),
+    ):
+        assert result.energy_contributions_kcal_mol["polarization"] == 0.0
+        np.testing.assert_array_equal(result.fields["g_polarization_local"], 0.0)
+        _assert_decomposition(result)
