@@ -1,6 +1,8 @@
 """Tests for field and free-energy physics calculations."""
 
 import warnings
+from decimal import Decimal, localcontext
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -1013,3 +1015,568 @@ def test_zero_polarizability_has_zero_polarization():
         assert result.energy_contributions_kcal_mol["polarization"] == 0.0
         np.testing.assert_array_equal(result.fields["g_polarization_local"], 0.0)
         _assert_decomposition(result)
+
+
+# Array versions of the local physics. The scalar point functions are the
+# reference implementation.
+
+# name: (solvents, bulk volume fractions, surface_gamma in kcal/mol or None)
+LOCAL_CASES = {
+    "pure": (("water",), (1.0,), None),
+    "pure_wall": (("water",), (1.0,), (-0.5,)),
+    "mixture_50_50": (("water", "meoh"), (0.5, 0.5), None),
+    "mixture_03_97": (("water", "meoh"), (0.03, 0.97), None),
+    "mixture_03_97_wall": (("water", "meoh"), (0.03, 0.97), (-0.5, 0.25)),
+    "absent_species_wall": (
+        ("water", "meoh", "dmso"),
+        (0.0, 0.4, 0.6),
+        (0.3, -0.2, 0.1),
+    ),
+    "one_active_of_two": (("water", "meoh"), (0.0, 1.0), None),
+    "five_solvents_wall": (
+        ("water", "meoh", "dmso", "mecn", "2propanol"),
+        (0.3, 0.25, 0.2, 0.15, 0.1),
+        (0.1, -0.3, 0.2, 0.0, -0.1),
+    ),
+}
+
+
+def _local_problem(solvent_names, fractions, surface_gamma=None):
+    """Independent points with |D| = 0 and |D| log-spaced from 1e-8 to 1e3.
+
+    The constants are those of a hydrated Fe2+ cavity 6.62 A from the
+    electrode. Directions, wall distances and metric weights vary from point
+    to point so that no two points share a state.
+    """
+    solvents = [components.Solvent(name) for name in solvent_names]
+    ion = components.Ion("fe2hydrated")
+    image = components.Ion(charge=-ion.charge, radius=ion.radius_angstroms)
+    params = geometry.construct_bispherical_grid(ion, image, 6.62, 4, 4)["parameters"]
+    alpha, volumes, dipoles = physics._make_solvent_arrays(solvents)
+    bulk = np.array(fractions, dtype=float)
+    csts = physics._calculate_constants(
+        alpha,
+        volumes,
+        dipoles,
+        params["f"],
+        params["a_tilde"],
+        np.dot(bulk, volumes),
+        constants.DEFAULT_TEMP,
+    )
+    csts["kcal_beta"] = constants.calculate_kcalbeta()
+    if surface_gamma is not None:
+        csts["surface_gamma_kcal"] = np.array(surface_gamma, dtype=float)
+        csts["surface_length_angstrom"] = 2.0
+
+    D_mag = np.concatenate([[0.0], np.logspace(-8, 3, 67)])
+    angle = np.linspace(0.0, 2.0 * np.pi, D_mag.size)
+    D_field = {"D_x": D_mag * np.cos(angle), "D_z": D_mag * np.sin(angle)}
+    rng = np.random.default_rng(0)
+    grid = {
+        "z": rng.permutation(np.linspace(-0.5, 12.0, D_mag.size)),
+        "metric_factor": rng.uniform(0.2, 3.0, D_mag.size),
+    }
+    return csts, bulk, D_field, grid
+
+
+@pytest.fixture(scope="module", params=list(LOCAL_CASES))
+def local(request):
+    """Scalar and array equilibrium solutions of one local problem."""
+    csts, bulk, D_field, grid = _local_problem(*LOCAL_CASES[request.param])
+    n_points = D_field["D_x"].size
+    point = [
+        physics.calculate_equilibrium_fields_at_point(
+            csts, bulk, D_field, ind, 1e-5, grid
+        )
+        for ind in range(n_points)
+    ]
+    array = physics._calculate_equilibrium_fields_array(csts, bulk, D_field, grid)
+    return SimpleNamespace(
+        csts=csts,
+        bulk=bulk,
+        D_field=D_field,
+        grid=grid,
+        n_points=n_points,
+        point=point,
+        array=array,
+        # Energy per unit volume fraction (or unit log partition function).
+        density_scale=2 * np.pi * np.max(csts["scale_a3"]) * grid["metric_factor"],
+    )
+
+
+def _stack(point_results, key):
+    return np.array([result[key] for result in point_results])
+
+
+def _stack_energies(point_results):
+    return {
+        name: np.array(
+            [result["free_energy_components"][name] for result in point_results]
+        )
+        for name in physics.FREE_ENERGY_COMPONENTS
+    }
+
+
+def _assert_energies_close(actual, expected, density_scale, rtol, composition_atol):
+    """Compare every free-energy component point by point.
+
+    Translation, mixing and surface are differences of two compositions, so
+    they get an absolute allowance of composition_atol in volume fraction.
+    The orientational term holds log(sinh(x)/x), which carries an absolute
+    roundoff of a few machine epsilon once x leaves the series branch.
+    """
+    atol = {
+        "translation": composition_atol,
+        "mixing": composition_atol,
+        "surface": composition_atol,
+        "orientational": 1e-14,
+    }
+    for name in physics.FREE_ENERGY_COMPONENTS:
+        allowed = rtol * np.abs(expected[name]) + atol.get(name, 0.0) * density_scale
+        difference = np.abs(actual[name] - expected[name])
+        worst = int(np.argmax(difference - allowed))
+        assert difference[worst] <= allowed[worst], (name, worst)
+
+
+def test_equilibrium_array_matches_point_solver(local):
+    """The array solve agrees within the tolerances of the scalar solver.
+
+    brentq returns E/|D| to rtol=1e-10 plus xtol=1e-12, so the scalar field
+    is good to about 2e-10 and quantities derived from it to a few times that.
+    """
+    point, array = local.point, local.array
+    np.testing.assert_allclose(
+        array["field_magnitude"], _stack(point, "field_magnitude"), rtol=5e-10, atol=0.0
+    )
+    for key in ("chi_el", "chi_or"):
+        np.testing.assert_allclose(array[key], _stack(point, key), rtol=1e-9, atol=0.0)
+    chi_par = [
+        physics.calculate_orientational_susceptibility_components(
+            local.csts, result["local_volume_fractions"], result["field_magnitude"]
+        )[1]
+        for result in point
+    ]
+    np.testing.assert_allclose(array["chi_or_par"], chi_par, rtol=1e-9, atol=0.0)
+    np.testing.assert_allclose(
+        array["local_volume_fractions"],
+        _stack(point, "local_volume_fractions"),
+        rtol=1e-9,
+        atol=1e-10,
+    )
+    np.testing.assert_allclose(array["u"], _stack(point, "u"), rtol=1e-9, atol=1e-11)
+    _assert_energies_close(
+        array["free_energy_components"],
+        _stack_energies(point),
+        local.density_scale,
+        rtol=1e-9,
+        composition_atol=1e-9,
+    )
+
+
+def test_equilibrium_array_is_converged(local):
+    """Both local constraints hold to roundoff, not just to solver tolerance."""
+    array = local.array
+    D_mag = np.hypot(local.D_field["D_x"], local.D_field["D_z"])
+    screening = 1.0 + array["chi_el"] + array["chi_or"]
+    # chi_or itself carries a roundoff of about 3*eps/x**2 just above the
+    # switch from the series to coth(x) - 1/x at x = 1e-2, which is 7e-12.
+    np.testing.assert_allclose(
+        array["field_magnitude"] * screening, D_mag, rtol=1e-11, atol=0.0
+    )
+    assert array["field_magnitude"][0] == 0.0  # the |D| = 0 point
+
+    fractions = array["local_volume_fractions"]
+    np.testing.assert_allclose(fractions.sum(axis=1), 1.0, rtol=1e-14, atol=0.0)
+    np.testing.assert_array_equal(fractions[:, local.bulk == 0.0], 0.0)
+
+    beta_u = physics._surface_beta_u_array(local.csts, local.grid)
+    for ind in range(local.n_points):
+        residual = physics.volume_fraction_constraint(
+            array["u"][ind],
+            local.csts,
+            local.bulk,
+            array["field_magnitude"][ind],
+            beta_u=None if beta_u is None else beta_u[ind],
+        )
+        # The log weights are of order u, which sets the roundoff floor.
+        assert abs(residual) <= 1e-13 * max(1.0, abs(array["u"][ind]))
+
+
+def test_free_energy_and_nonequilibrium_arrays_match_point_formulas(local):
+    """Given the same equilibrium state, the explicit formulas agree to roundoff."""
+    csts, bulk, grid, point = local.csts, local.bulk, local.grid, local.point
+    chi_or = _stack(point, "chi_or")
+    chi_el = _stack(point, "chi_el")
+    field_magnitude = _stack(point, "field_magnitude")
+    fractions = _stack(point, "local_volume_fractions")
+
+    equilibrium = physics._free_energy_components_array(
+        csts=csts,
+        local_volume_fractions=fractions,
+        bulk_volume_fractions=bulk,
+        chi_or=chi_or,
+        chi_el=chi_el,
+        orientational_field_magnitude=field_magnitude,
+        electronic_field_magnitude=field_magnitude,
+        metric_factor=grid["metric_factor"],
+        beta_u_surface=physics._surface_beta_u_array(csts, grid),
+    )
+    _assert_energies_close(
+        equilibrium,
+        _stack_energies(point),
+        local.density_scale,
+        rtol=1e-12,
+        composition_atol=1e-11,
+    )
+
+    # A different charge and a rotated field exercise both vector components.
+    D_initial = local.D_field
+    D_final = {
+        "D_x": (2 / 3) * D_initial["D_x"] + 0.1 * D_initial["D_z"],
+        "D_z": (2 / 3) * D_initial["D_z"] - 0.05 * D_initial["D_x"],
+    }
+    point_noneq = [
+        physics.calculate_nonequilibrium_fields_at_point(
+            csts,
+            D_initial,
+            D_final,
+            ind,
+            result["chi_or"],
+            result["chi_el"],
+            result["field_magnitude"],
+            result["local_volume_fractions"],
+            bulk,
+            grid,
+        )
+        for ind, result in enumerate(point)
+    ]
+    array_noneq = physics._calculate_nonequilibrium_fields_array(
+        csts, D_initial, D_final, chi_or, chi_el, field_magnitude, fractions, bulk, grid
+    )
+    np.testing.assert_allclose(
+        array_noneq["electronic_field_magnitude"],
+        _stack(point_noneq, "electronic_field_magnitude"),
+        rtol=1e-13,
+        atol=0.0,
+    )
+    _assert_energies_close(
+        array_noneq["free_energy_components"],
+        _stack_energies(point_noneq),
+        local.density_scale,
+        rtol=1e-12,
+        composition_atol=1e-11,
+    )
+
+
+def test_pressure_solve_array_matches_scalar():
+    """Newton and the bracketed scalar solve find the same pressure."""
+    csts = {
+        "scale_v": np.array([0.5, 1.0, 2.5]),
+        "mu_ratio": np.array([20.0, 5.0, 60.0]),
+        "alpha_vol": np.array([3.0, 8.0, 1.0]),
+    }
+    bulk = np.array([0.2, 0.0, 0.8])
+    fields = np.concatenate([[0.0], np.logspace(-9, 2, 34)])
+    beta_u = np.random.default_rng(1).normal(size=(fields.size, 3))
+
+    u, fractions = physics._solve_u_equil_array(csts, bulk, fields, beta_u=beta_u)
+    scalar = [
+        physics.solve_u_equil(csts, bulk, field, beta_u=beta_u[ind])
+        for ind, field in enumerate(fields)
+    ]
+    # The scalar solve stops at xtol=1e-12 in u, a relative 1e-12 * scale_v
+    # in each volume fraction.
+    np.testing.assert_allclose(u, [s[0] for s in scalar], rtol=1e-13, atol=2e-12)
+    np.testing.assert_allclose(
+        fractions, [s[1] for s in scalar], rtol=1e-11, atol=1e-300
+    )
+    np.testing.assert_array_equal(fractions[:, 1], 0.0)
+
+
+def test_pressure_solve_array_finds_roots_far_from_the_start():
+    """A common volume-proportional potential shifts pressure, not composition."""
+    scales = np.array([1.0, 2.0])
+    csts = {"scale_v": scales, "mu_ratio": np.zeros(2), "alpha_vol": np.zeros(2)}
+    bulk = np.array([0.5, 0.5])
+    pressure = np.array([-1e6, -1e4, 0.0, 1e4, 1e6])
+    u, fractions = physics._solve_u_equil_array(
+        csts, bulk, np.zeros(pressure.size), beta_u=-pressure[:, None] * scales
+    )
+    np.testing.assert_allclose(u, pressure, rtol=0.0, atol=1e-8)
+    np.testing.assert_allclose(fractions, np.tile(bulk, (5, 1)), rtol=0.0, atol=1e-9)
+
+
+def test_pressure_solve_array_never_normalizes_a_bad_point():
+    """Unconverged or invalid points raise instead of being renormalized."""
+    csts = {
+        "scale_v": np.array([1.0, 2.0]),
+        "mu_ratio": np.array([2.0, 1.0]),
+        "alpha_vol": np.array([1.0, 0.5]),
+    }
+    fields = np.array([0.0, 1.0, 3.0])
+    with pytest.raises(RuntimeError, match=r"did not converge.*at point \d"):
+        physics._solve_u_equil_array(csts, [0.5, 0.5], fields, max_iter=0)
+    with pytest.raises(ValueError, match="finite log weights"):
+        physics._solve_u_equil_array(csts, [0.0, 0.0], fields)
+    with pytest.raises(ValueError, match="finite log weights"):
+        physics._solve_u_equil_array(
+            csts, [0.5, 0.5], fields, beta_u=np.full((3, 2), np.inf)
+        )
+
+
+def test_weak_field_composition_matches_high_precision_solve():
+    """Weak-field composition shifts are accurate to roundoff.
+
+    At these fields u is about 1e-8, so the absolute tolerance of 1e-12 in
+    the scalar pressure solve is a relative error of up to 1e-4 in the shift
+    away from the bulk composition. The scalar solve is therefore not a
+    usable reference here, and a 50-digit Newton solve is used instead.
+    """
+    csts, bulk, _, _ = _local_problem(("water", "meoh", "dmso"), (0.0, 0.4, 0.6))
+    fields = np.array([8.6e-6, 1.3e-5, 2.9e-5, 6.1e-5])
+    active = np.flatnonzero(bulk > 0.0)
+    _, fractions = physics._solve_u_equil_array(csts, bulk, fields)
+
+    for ind, field_magnitude in enumerate(fields):
+        with localcontext(prec=50):
+            field = Decimal(float(field_magnitude))
+            offsets, scales = [], []
+            for i in active:
+                x = Decimal(float(csts["mu_ratio"][i])) * field
+                log_z = ((x.exp() - (-x).exp()) / (2 * x)).ln()
+                polarization = Decimal(float(csts["alpha_vol"][i])) * field**2
+                offsets.append(Decimal(float(bulk[i])).ln() + log_z + polarization)
+                scales.append(Decimal(float(csts["scale_v"][i])))
+            u = max(b / s for b, s in zip(offsets, scales))
+            for _ in range(40):
+                weights = [(b - u * s).exp() for b, s in zip(offsets, scales)]
+                total = sum(weights)
+                u += total.ln() * total / sum(w * s for w, s in zip(weights, scales))
+            exact_shift = [
+                float(w / total - Decimal(float(bulk[i])))
+                for w, i in zip(weights, active)
+            ]
+        shift = fractions[ind, active] - bulk[active]
+        assert np.all(np.abs(exact_shift) > 1e-9)
+        # A few units in the last place of the volume fractions themselves.
+        np.testing.assert_allclose(shift, exact_shift, rtol=0.0, atol=4e-16)
+
+
+def test_susceptibilities_array_matches_scalar_branches():
+    """Series, Langevin and saturated branches match, without warnings."""
+    csts = {
+        "mu_ratio": np.array([1.0, 40.0, 0.01]),
+        "mu_ratio_pref": np.array([2.0, 0.5, 1.0]),
+        "alpha_ratio": np.array([0.3, 1.2, 0.8]),
+    }
+    # Dense in x = mu_ratio * field, including both branch switches.
+    fields = np.concatenate(
+        [[0.0, 9.99e-3, 1e-2, 1.01e-2, 19.9, 20.0, 20.1], np.logspace(-12, 4, 49)]
+    )
+    fractions = np.random.default_rng(2).dirichlet(np.ones(3), size=fields.size)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        chi_el, chi_perp, chi_par = physics._susceptibilities_array(
+            csts, fractions, fields
+        )
+    for ind, field in enumerate(fields):
+        perp, par = physics.calculate_orientational_susceptibility_components(
+            csts, fractions[ind], field
+        )
+        assert chi_el[ind] == pytest.approx(
+            physics.calculate_electronic_susceptibility(csts, fractions[ind]),
+            rel=1e-14,
+        )
+        assert chi_perp[ind] == pytest.approx(perp, rel=1e-14)
+        assert chi_par[ind] == pytest.approx(par, rel=1e-14)
+
+
+def test_eps_tensor_and_surface_potential_arrays_match_point_functions():
+    """The remaining per-point helpers have equivalent array versions."""
+    D_x = np.array([0.0, 1e-15, 3.0, -2.0, 0.5])
+    D_z = np.array([0.0, 0.0, -4.0, 1.0, 1e-3])
+    chi_el = np.array([0.8, 0.7, 0.9, 1.0, 0.6])
+    chi_perp = np.array([70.0, 60.0, 3.0, 20.0, 40.0])
+    chi_par = np.array([70.0, 55.0, 0.5, 9.0, 30.0])
+
+    tensor = physics._eps_tensor_xz_from_chi_array(D_x, D_z, chi_el, chi_perp, chi_par)
+    expected = [
+        physics.eps_tensor_xz_from_chi(*values)
+        for values in zip(D_x, D_z, chi_el, chi_perp, chi_par)
+    ]
+    np.testing.assert_allclose(np.transpose(tensor), expected, rtol=1e-15, atol=0.0)
+    nx, nz = physics._field_direction_array(D_x, D_z)
+    np.testing.assert_array_equal(nx[:2], 0.0)
+    np.testing.assert_array_equal(nz[:2], 0.0)
+    np.testing.assert_allclose(nx[2:] ** 2 + nz[2:] ** 2, 1.0, rtol=1e-15)
+
+    csts = {
+        "surface_gamma_kcal": np.array([-0.5, 0.25]),
+        "surface_length_angstrom": 2.0,
+        "kcal_beta": constants.calculate_kcalbeta(),
+    }
+    grid = {"z": np.array([[-0.3, 0.0, 1.7], [4.0, 9.0, 60.0]])}
+    beta_u = physics._surface_beta_u_array(csts, grid)
+    assert beta_u.shape == (6, 2)
+    for ind in range(6):
+        np.testing.assert_allclose(
+            beta_u[ind],
+            physics._surface_beta_u_at_ind(csts, grid, ind),
+            rtol=1e-15,
+            atol=0.0,
+        )
+    csts["surface_length_angstrom"] = None
+    assert physics._surface_beta_u_array(csts, grid) is None
+
+
+def _point_by_point_fields(
+    solvents, bulk, initial_ion, final_ion, distance, shape, surface_length
+):
+    """Rebuild the output of both drivers from the scalar point functions.
+
+    This is the loop over grid points the drivers ran before they were
+    switched to the array functions. Volume fractions are returned next to
+    the fields under volume_fraction_<solvent>.
+    """
+    tau_points, sigma_points = shape
+    initial_image = physics._make_image_charge(initial_ion, -1.0)
+    final_image = physics._make_image_charge(final_ion, -1.0)
+    grid = geometry.construct_bispherical_grid(
+        initial_ion, initial_image, distance, sigma_points, tau_points
+    )
+    alpha, volumes, dipoles = physics._make_solvent_arrays(solvents)
+    params = grid["parameters"]
+    csts = physics._calculate_constants(
+        alpha,
+        volumes,
+        dipoles,
+        params["f"],
+        params["a_tilde"],
+        np.sum(bulk * volumes),
+        constants.DEFAULT_TEMP,
+    )
+    csts.update(
+        kcal_beta=constants.calculate_kcalbeta(),
+        surface_gamma_kcal=np.array([s.surface_gamma_kcal for s in solvents]),
+        surface_length_angstrom=surface_length,
+    )
+    D_x, D_z, _ = physics._calculate_displacement_fields(
+        [initial_ion.charge, initial_image.charge], grid
+    )
+    D_x_final, D_z_final, _ = physics._calculate_displacement_fields(
+        [final_ion.charge, final_image.charge], grid
+    )
+    D_initial = {"D_x": D_x, "D_z": D_z}
+    D_final = {"D_x": D_x_final, "D_z": D_z_final}
+
+    rows = {"equilibrium": [], "nonequilibrium": []}
+    for ind in range(D_x.size):
+        eq = physics.calculate_equilibrium_fields_at_point(
+            csts, bulk, D_initial, ind, 1e-5, grid
+        )
+        noneq = physics.calculate_nonequilibrium_fields_at_point(
+            csts,
+            D_initial,
+            D_final,
+            ind,
+            eq["chi_or"],
+            eq["chi_el"],
+            eq["field_magnitude"],
+            eq["local_volume_fractions"],
+            bulk,
+            grid,
+        )
+        _, chi_par = physics.calculate_orientational_susceptibility_components(
+            csts, eq["local_volume_fractions"], eq["field_magnitude"]
+        )
+        dx, dz = D_x.flat[ind], D_z.flat[ind]
+        eps_xx, eps_zz, eps_xz = physics.eps_tensor_xz_from_chi(
+            dx, dz, eq["chi_el"], eq["chi_or"], chi_par
+        )
+        # No direction is assigned where the field vanishes (far along the axis).
+        D_mag = np.hypot(dx, dz)
+        direction = (dx / D_mag, dz / D_mag) if D_mag > 1e-14 else (0.0, 0.0)
+        state = {
+            "equilibrium_field_magnitude": eq["field_magnitude"],
+            "p_or_eq": eq["chi_or"] * eq["field_magnitude"],
+            "eps_eq": 1.0 + eq["chi_el"] + eq["chi_or"],
+            "eps_op_eq": 1.0 + eq["chi_el"],
+            "chi_or_eq": eq["chi_or"],
+            "chi_el_eq": eq["chi_el"],
+            "chi_or_par_eq": chi_par,
+            "eps_par_eq": eps_xx,
+            "eps_perp_eq": eps_zz,
+            "eps_xz_eq": eps_xz,
+            "field_dir_x": direction[0],
+            "field_dir_z": direction[1],
+        }
+        for solvent, fraction in zip(solvents, eq["local_volume_fractions"]):
+            state[f"volume_fraction_{solvent.name}"] = fraction
+        for label, energies, extra in (
+            ("equilibrium", eq["free_energy_components"], {}),
+            (
+                "nonequilibrium",
+                noneq["free_energy_components"],
+                {"electronic_field_magnitude": noneq["electronic_field_magnitude"]},
+            ),
+        ):
+            row = {**state, **extra, "g_local": sum(energies.values())}
+            for name, value in energies.items():
+                row[f"g_{name}_local"] = value
+            rows[label].append(row)
+    return {
+        label: {
+            name: np.reshape([row[name] for row in points], shape) for name in points[0]
+        }
+        for label, points in rows.items()
+    }
+
+
+def test_drivers_match_point_by_point_loop():
+    """Both drivers return what a loop over the scalar point functions gives.
+
+    Every named field is compared, so a mislabeled array cannot go unnoticed,
+    and the grid is not square, so neither can a wrong reshape.
+    """
+    solvents = [
+        components.Solvent("water", surface_gamma=-0.5),
+        components.Solvent("meoh", surface_gamma=0.25),
+    ]
+    bulk = np.array([0.03, 0.97])
+    reactant = components.Ion(charge=3, radius=3.31, name="reactant")
+    product = components.Ion("fe2hydrated")
+    shape = (9, 7)  # (tau_points, sigma_points)
+    kwargs = dict(
+        solvents=solvents,
+        bulk_volume_fractions=bulk,
+        distance_to_electrode=6.62,
+        sigma_points=shape[1],
+        tau_points=shape[0],
+        surface_length=2.0,
+        verbose=False,
+    )
+    results = {
+        "equilibrium": physics.calculate_equilibrium_fields(ion=reactant, **kwargs),
+        "nonequilibrium": physics.calculate_nonequilibrium_fields(
+            initial_ion=reactant, final_ion=product, **kwargs
+        ),
+    }
+    expected = _point_by_point_fields(
+        solvents, bulk, reactant, product, 6.62, shape, 2.0
+    )
+
+    for label, result in results.items():
+        actual = dict(result.fields)
+        for name, values in result.volume_fractions.items():
+            actual[f"volume_fraction_{name}"] = values
+        assert set(actual) == set(expected[label])
+        for name, values in expected[label].items():
+            # Many fields cross zero, so compare against the field maximum.
+            np.testing.assert_allclose(
+                actual[name],
+                values,
+                rtol=0.0,
+                atol=1e-8 * np.max(np.abs(values)),
+                err_msg=f"{label} {name}",
+            )

@@ -276,8 +276,8 @@ To measure solvation-energy convergence and wall time for a 50:50
 water/acetonitrile mixture around a +1 ion near a metallic electrode:
 
 ```bash
-MPLCONFIGDIR=/tmp/dscft-mpl XDG_CACHE_HOME=/tmp/dscft-cache .venv/bin/python scripts/grid_convergence.py --rectangular
-MPLCONFIGDIR=/tmp/dscft-mpl XDG_CACHE_HOME=/tmp/dscft-cache .venv/bin/python scripts/plot_grid_convergence.py
+MPLCONFIGDIR=/tmp/dscft-mpl XDG_CACHE_HOME=/tmp/dscft-cache .venv/bin/python explorations/grid_convergence/grid_convergence.py --rectangular
+MPLCONFIGDIR=/tmp/dscft-mpl XDG_CACHE_HOME=/tmp/dscft-cache .venv/bin/python explorations/grid_convergence/plot_grid_convergence.py
 ```
 
 The default sweep covers 15×15 through 400×400 using the production solver.
