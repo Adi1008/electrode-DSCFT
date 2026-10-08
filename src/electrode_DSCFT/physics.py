@@ -1106,8 +1106,8 @@ def calculate_equilibrium_fields(
     ion,
     bulk_volume_fractions,
     distance_to_electrode,
-    sigma_points=40,
-    tau_points=40,
+    sigma_points=100,
+    tau_points=100,
     image_charge_factor: float = -1.0,
     temperature: float = DEFAULT_TEMP,
     verbose=True,
@@ -1268,8 +1268,8 @@ def calculate_nonequilibrium_fields(
     final_ion,
     bulk_volume_fractions,
     distance_to_electrode,
-    sigma_points=40,
-    tau_points=40,
+    sigma_points=100,
+    tau_points=100,
     image_charge_factor: float = -1.0,
     temperature: float = DEFAULT_TEMP,
     verbose=True,
@@ -1452,8 +1452,8 @@ def calculate_reorganization_energy(
     ion_product,
     bulk_volume_fractions,
     distance_to_electrode,
-    sigma_points=40,
-    tau_points=40,
+    sigma_points=100,
+    tau_points=100,
     image_charge_factor: float = -1.0,
     temperature: float = DEFAULT_TEMP,
     verbose=True,
@@ -1544,8 +1544,8 @@ def calculate_g_curves(
     distance,
     num_points=10,
     zeta_range=(-0.5, 1.5),
-    sigma_points=40,
-    tau_points=40,
+    sigma_points=100,
+    tau_points=100,
     image_charge_factor: float = -1.0,
     temperature: float = DEFAULT_TEMP,
     verbose=True,
@@ -1581,9 +1581,9 @@ def calculate_g_curves(
     zeta_range : tuple, optional
         Range of reaction coordinate (default: (-0.5, 1.5))
     sigma_points : int, optional
-        Grid points in sigma direction (default: 40)
+        Grid points in sigma direction (default: 100)
     tau_points : int, optional
-        Grid points in tau direction (default: 40)
+        Grid points in tau direction (default: 100)
     image_charge_factor : float, optional
         Effective image charge scaling in [-1, 1] (default: -1.0)
     verbose : bool, optional

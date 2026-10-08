@@ -648,6 +648,8 @@ def test_calculate_g_curves(
         distance=distance_to_electrode,
         zeta_range=zeta_range,
         num_points=num_points,
+        sigma_points=40,
+        tau_points=40,
         image_charge_factor=image_charge_factor,
         reference_model="legacy",
         verbose=False,
