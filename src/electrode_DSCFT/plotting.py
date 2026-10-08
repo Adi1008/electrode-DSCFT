@@ -359,6 +359,10 @@ def _draw_scalar_panel(
 ):
     if np.isclose(np.max(values), np.min(values)):
         return ax.tripcolor(triang, values, cmap=cmap, norm=norm, shading="flat")
+    # tricontourf fills levels[i] <= z < levels[i + 1], so it leaves blank any
+    # region that sits exactly on the top level, such as a volume fraction that
+    # rounds to 1 next to the ion. Keep the values inside the half-open range.
+    values = np.clip(values, levels[0], np.nextafter(levels[-1], -np.inf))
     return ax.tricontourf(triang, values, levels=levels, cmap=cmap, norm=norm)
 
 

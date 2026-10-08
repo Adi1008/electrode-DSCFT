@@ -124,6 +124,47 @@ def test_plot_volume_fractions_result_only_call_defaults_to_all(sample_result):
     plt.close(fig)
 
 
+def _pixel_rgb(fig, ax, x, z):
+    fig.canvas.draw()
+    image = np.asarray(fig.canvas.buffer_rgba())
+    column, row = ax.transData.transform((x, z))
+    return image[image.shape[0] - 1 - int(row), int(column), :3] / 255.0
+
+
+def test_plot_volume_fractions_paints_saturated_region(sample_result):
+    """A solvent that fully displaces the others is drawn, not left blank."""
+    water = np.array([[1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [0.4, 0.4, 0.4]])
+    fig = plotting.plot_volume_fractions(
+        sample_result, {"water": water, "meoh": 1.0 - water}
+    )
+    cmap = plt.get_cmap("viridis")
+
+    # (1.0, 0.5) lies inside the region where water is exactly 1 and meoh 0.
+    np.testing.assert_allclose(
+        _pixel_rgb(fig, fig.axes[0], 1.0, 0.5), cmap(1.0)[:3], atol=0.02
+    )
+    np.testing.assert_allclose(
+        _pixel_rgb(fig, fig.axes[1], 1.0, 0.5), cmap(0.0)[:3], atol=0.02
+    )
+    plt.close(fig)
+
+
+def test_plot_fields_saturates_values_outside_fixed_range(sample_result):
+    fig = plotting.plot_fields(
+        sample_result, sample_result.fields["eps_par_eq"], fixed_range=(3.25, 3.35)
+    )
+    cmap = plt.get_cmap("viridis")
+
+    # eps_par_eq is 3.15 at (0.5, 0.5) and 3.45 at (1.5, 1.5).
+    np.testing.assert_allclose(
+        _pixel_rgb(fig, fig.axes[0], 0.5, 0.5), cmap(0.0)[:3], atol=0.02
+    )
+    np.testing.assert_allclose(
+        _pixel_rgb(fig, fig.axes[0], 1.5, 1.5), cmap(1.0)[:3], atol=0.02
+    )
+    plt.close(fig)
+
+
 def test_plot_fields_single_array_returns_plot_and_colorbar(sample_result):
     fig = plotting.plot_fields(sample_result, sample_result.fields["eps_par_eq"], title="Dielectric")
 
