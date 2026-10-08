@@ -37,14 +37,13 @@ Or using `uv`:
 
 ```bash
 uv sync --locked
-uv pip install --no-deps -e .
 ```
 
 The Python pin and lockfile select a compatible SciPy build. On recent macOS
 versions, the previous Python 3.10 / SciPy 1.15.3 environment can fail during
 import with a `_spropack` / `__thread_bss` binary-loader error, before any DSCFT
 code runs ([upstream report](https://github.com/scipy/scipy/issues/25635)).
-Run the two `uv` commands above to rebuild an older environment using the
+Run the `uv` command above to rebuild an older environment using the
 project's Python version, then restart any notebook kernels using it.
 
 ## Notation and field names
