@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from types import MethodType
-from typing import Any, Callable, Dict, Optional, Tuple, Union
+from typing import Dict, Optional, Tuple, Union
 
 import matplotlib.gridspec as gridspec
 import matplotlib.pyplot as plt
@@ -10,43 +10,11 @@ import matplotlib.tri as mtri
 import numpy as np
 from matplotlib import colors, rc
 from matplotlib.cm import ScalarMappable
-from matplotlib.collections import PatchCollection
-from matplotlib.patches import Ellipse
 from matplotlib.text import Text
 
 from electrode_DSCFT.results import SolvationResult
 
 ArrayLike = Union[np.ndarray, "np.typing.NDArray[np.floating]"]
-GridLike = Mapping[str, Any]
-
-
-def _is_result_like(value: object) -> bool:
-    return isinstance(value, SolvationResult) or all(
-        hasattr(value, attr) for attr in ("grid", "fields", "volume_fractions")
-    )
-
-
-def _resolve_plot_data(
-    result_or_grid: Union[SolvationResult, GridLike],
-    field_values,
-    *,
-    use_volume_fractions: bool = False,
-):
-    """Resolve plotting inputs from either a result object or raw grid/data pairs."""
-    if _is_result_like(result_or_grid):
-        if field_values is None:
-            field_values = (
-                result_or_grid.volume_fractions
-                if use_volume_fractions
-                else result_or_grid.fields
-            )
-        return result_or_grid.grid, field_values
-
-    if field_values is None:
-        source = "volume fractions" if use_volume_fractions else "field values"
-        raise TypeError(f"{source} must be provided when not passing a SolvationResult")
-
-    return result_or_grid, field_values
 
 
 def _calculate_electrode_height(
@@ -364,35 +332,6 @@ def _draw_scalar_panel(
     # rounds to 1 next to the ion. Keep the values inside the half-open range.
     values = np.clip(values, levels[0], np.nextafter(levels[-1], -np.inf))
     return ax.tricontourf(triang, values, levels=levels, cmap=cmap, norm=norm)
-
-
-def _plot_named_fields_from_result(
-    result: SolvationResult,
-    named_fields: Union[
-        Mapping[str, str], Callable[[Dict[str, np.ndarray]], Dict[str, np.ndarray]]
-    ],
-    show_field_direction: bool = False,
-    quiver_spacing: int = 5,
-    quiver_scale: float = 25,
-    **plot_kwargs,
-) -> plt.Figure:
-    fields = result.fields
-    if isinstance(named_fields, Mapping):
-        named_fields = {label: fields[key] for label, key in named_fields.items()}
-    else:
-        named_fields = named_fields(fields)
-    return plot_fields(
-        result,
-        named_fields,
-        show_field_direction=show_field_direction,
-        quiver_spacing=quiver_spacing,
-        quiver_scale=quiver_scale,
-        **plot_kwargs,
-    )
-
-
-def _compute_dielectric_anisotropy(fields: Dict[str, np.ndarray]) -> np.ndarray:
-    return fields.get("eps_anisotropy", fields["eps_par_eq"] - fields["eps_perp_eq"])
 
 
 def _apply_symmetric_colorbar_ticks(
@@ -721,11 +660,11 @@ def plot_dielectric_tensor(
     electrode_position: str = "bottom",
 ) -> plt.Figure:
     """Plot dielectric components parallel and normal to the electrode."""
-    return _plot_named_fields_from_result(
+    return plot_fields(
         result,
         {
-            r"$\varepsilon_{\parallel}$": "eps_par_eq",
-            r"$\varepsilon_{\perp}$": "eps_perp_eq",
+            r"$\varepsilon_{\parallel}$": result.fields["eps_par_eq"],
+            r"$\varepsilon_{\perp}$": result.fields["eps_perp_eq"],
         },
         show_field_direction=show_field_direction,
         quiver_spacing=quiver_spacing,
@@ -760,8 +699,7 @@ def plot_dielectric_anisotropy(
     electrode_position: str = "bottom",
 ) -> plt.Figure:
     """Plot $\\Delta\\varepsilon = \\varepsilon_\\parallel - \\varepsilon_\\perp$ with optional field-direction arrows."""
-    fields = result.fields
-    anisotropy = _compute_dielectric_anisotropy(fields)
+    anisotropy = result.fields["eps_par_eq"] - result.fields["eps_perp_eq"]
     anisotropy_range = _symmetric_fixed_range(anisotropy)
 
     fig = plot_fields(
@@ -801,11 +739,11 @@ def plot_dielectric_electrode_frame(
     electrode_position: str = "bottom",
 ) -> plt.Figure:
     """Plot the stored electrode-frame tensor components without rotating twice."""
-    return _plot_named_fields_from_result(
+    return plot_fields(
         result,
         {
-            r"$\varepsilon_{\perp}$ (normal)": "eps_perp_eq",
-            r"$\varepsilon_{\parallel}$ (parallel)": "eps_par_eq",
+            r"$\varepsilon_{\perp}$ (normal)": result.fields["eps_perp_eq"],
+            r"$\varepsilon_{\parallel}$ (parallel)": result.fields["eps_par_eq"],
         },
         show_field_direction=show_field_direction,
         quiver_spacing=quiver_spacing,
@@ -816,229 +754,6 @@ def plot_dielectric_electrode_frame(
         x_range=x_range,
         y_range=y_range,
         colorbar_label=colorbar_label or r"$\varepsilon$",
-        show_image_charge=show_image_charge,
-        full=full,
-        electrode_position=electrode_position,
-    )
-
-
-def plot_dielectric_ellipses(
-    result_or_grid: Union[SolvationResult, GridLike],
-    fields: Optional[Dict[str, np.ndarray]] = None,
-    *,
-    spacing: int = 8,
-    scale: float = 0.3,
-    x_range: Optional[Tuple[float, float]] = None,
-    y_range: Optional[Tuple[float, float]] = None,
-    show_image_charge: bool = False,
-    cmap: str = "coolwarm",
-    anisotropy_range: Tuple[float, float] = (0.9, 1.1),
-    mode: str = "field",
-    use_cross_term: bool = True,
-) -> plt.Figure:
-    """Visualize dielectric tensor as ellipses.
-
-    Parameters
-    ----------
-    mode : {"field", "electrode"}
-        - "field": ellipse axes correspond to (along-field, perp-to-field)
-          Uses eps_field_parallel = 1 + chi_el_eq + chi_or_par_eq
-               eps_field_perp     = 1 + chi_el_eq + chi_or_eq
-          and rotates ellipses along local field direction (field_dir_x/Z).
-        - "electrode": ellipse axes correspond to (x parallel to electrode, z normal).
-          Uses eps_par_eq (= eps_xx) and eps_perp_eq (= eps_zz) with no rotation.
-
-    use_cross_term : bool
-        Only relevant if mode == "electrode".
-        If True and fields contains eps_xz_eq, use the 2x2 tensor eigenvectors/eigenvalues
-        so ellipses reflect the principal axes of [[eps_xx, eps_xz],[eps_xz, eps_zz]].
-        If False, ignore eps_xz_eq and align ellipses with x,z axes.
-
-    """
-    grid, fields = _resolve_plot_data(result_or_grid, fields)
-    rc("font", **{"family": "serif", "serif": ["Computer Modern"]})
-    rc("text", usetex=True)
-
-    fig, ax = plt.subplots(figsize=(7, 6))
-    electrode_height = _calculate_electrode_height(grid, show_image_charge)
-
-    # Subsample points
-    x_pts = grid["x"][::spacing, ::spacing].ravel()
-    z_pts = grid["z"][::spacing, ::spacing].ravel()
-
-    ellipses = []
-    colors_list = []
-
-    if mode == "field":
-        # --- Requires: chi_el_eq, chi_or_eq (perp), chi_or_par_eq (parallel), field_dir_x/Z ---
-        chi_el = fields["chi_el_eq"][::spacing, ::spacing].ravel()
-        chi_perp = fields["chi_or_eq"][::spacing, ::spacing].ravel()
-        chi_par = fields["chi_or_par_eq"][::spacing, ::spacing].ravel()
-
-        # Field-frame eigenvalues (principal permittivities)
-        eps_par = 1.0 + chi_el + chi_par
-        eps_perp = 1.0 + chi_el + chi_perp
-
-        # Direction of the local field (unit vector)
-        dir_x = fields["field_dir_x"][::spacing, ::spacing].ravel()
-        dir_z = fields["field_dir_z"][::spacing, ::spacing].ravel()
-
-        for i in range(len(x_pts)):
-            if eps_par[i] < 1.0 or eps_perp[i] < 1.0:
-                continue
-
-            # ellipse axes ~ 1/sqrt(eps) (inverse screening)
-            a = scale / np.sqrt(eps_par[i])  # along field
-            b = scale / np.sqrt(eps_perp[i])  # perpendicular to field
-
-            # angle of field direction in x-z plane
-            angle = np.degrees(np.arctan2(dir_z[i], dir_x[i]))
-
-            ellipses.append(Ellipse((x_pts[i], z_pts[i]), 2 * a, 2 * b, angle=angle))
-
-            ratio = eps_par[i] / eps_perp[i] if eps_perp[i] > 0 else 1.0
-            colors_list.append(ratio)
-
-        title = "Dielectric Ellipses (field frame: along/perp to local field)"
-
-    elif mode == "electrode":
-        # --- Requires: eps_par_eq (=eps_xx), eps_perp_eq (=eps_zz); optionally eps_xz_eq ---
-        eps_xx = fields["eps_par_eq"][::spacing, ::spacing].ravel()
-        eps_zz = fields["eps_perp_eq"][::spacing, ::spacing].ravel()
-
-        have_xz = use_cross_term and ("eps_xz_eq" in fields)
-        eps_xz = fields["eps_xz_eq"][::spacing, ::spacing].ravel() if have_xz else None
-
-        for i in range(len(x_pts)):
-            if eps_xx[i] < 1.0 or eps_zz[i] < 1.0:
-                continue
-
-            if have_xz:
-                # Build 2x2 tensor and take principal axes
-                A = np.array(
-                    [[eps_xx[i], eps_xz[i]], [eps_xz[i], eps_zz[i]]], dtype=float
-                )
-
-                # Eigen-decomposition (symmetric)
-                w, v = np.linalg.eigh(A)  # w sorted ascending
-                # Convert principal eps -> ellipse radii
-                # smaller ellipse radius = stronger screening = larger eps
-                # widths correspond to 1/sqrt(eps)
-                eps1, eps2 = float(w[0]), float(w[1])
-                if eps1 <= 0 or eps2 <= 0:
-                    continue
-
-                # Major axis corresponds to smaller eps (larger 1/sqrt(eps))
-                # We'll map: a = 1/sqrt(eps_small), b = 1/sqrt(eps_large)
-                eps_small, eps_large = (eps1, eps2) if eps1 <= eps2 else (eps2, eps1)
-                a = scale / np.sqrt(eps_small)
-                b = scale / np.sqrt(eps_large)
-
-                # Eigenvector for eps_small gives direction of major axis in x-z plane
-                vec = v[:, 0] if eps1 <= eps2 else v[:, 1]
-                angle = np.degrees(np.arctan2(vec[1], vec[0]))
-
-                ellipses.append(
-                    Ellipse((x_pts[i], z_pts[i]), 2 * a, 2 * b, angle=angle)
-                )
-
-                ratio = eps_large / eps_small if eps_small > 0 else 1.0
-                colors_list.append(ratio)
-            else:
-                # No cross-term: axes aligned with electrode basis (x horizontal, z vertical)
-                a = scale / np.sqrt(eps_xx[i])  # along x (parallel to electrode)
-                b = scale / np.sqrt(eps_zz[i])  # along z (normal)
-                ellipses.append(Ellipse((x_pts[i], z_pts[i]), 2 * a, 2 * b, angle=0.0))
-
-                ratio = eps_xx[i] / eps_zz[i] if eps_zz[i] > 0 else 1.0
-                colors_list.append(ratio)
-
-        title = "Dielectric Ellipses (electrode frame: x parallel, z normal)"
-
-    else:
-        raise ValueError(f"Unknown mode={mode!r}. Use 'field' or 'electrode'.")
-
-    if ellipses:
-        collection = PatchCollection(ellipses, cmap=cmap, alpha=0.7, linewidth=0.0)
-        collection.set_array(np.array(colors_list))
-        collection.set_clim(*anisotropy_range)
-        ax.add_collection(collection)
-
-        cbar = fig.colorbar(collection, ax=ax)
-        if mode == "field":
-            cbar.set_label(
-                r"$\varepsilon_{\parallel}^{(n)} / \varepsilon_{\perp}^{(n)}$"
-            )
-        else:
-            cbar.set_label(r"Anisotropy ratio")
-
-    ax.set_xlabel(r"$x$ [$\mathrm{\AA}$]")
-    ax.set_ylabel(r"$z$ [$\mathrm{\AA}$]")
-    ax.set_title(title)
-
-    _setup_axes_bounds(ax, x_range, y_range, electrode_height)
-    _add_ions(ax, grid, show_image_charge)
-
-    fig.tight_layout()
-    return fig
-
-
-def plot_susceptibility_tensor(
-    result_or_grid: Union[SolvationResult, GridLike],
-    fields: Optional[Dict[str, np.ndarray]] = None,
-    *,
-    cmap: str = "plasma",
-    num_levels: int = 200,
-    x_range: Optional[Tuple[float, float]] = None,
-    y_range: Optional[Tuple[float, float]] = None,
-    show_image_charge: bool = False,
-    full: bool = False,
-    electrode_position: str = "bottom",
-) -> plt.Figure:
-    """Plot orientational susceptibility tensor components (χ^or_∥ and χ^or_⊥).
-
-    This shows the anisotropic orientational response of dipoles to the electric field,
-    separate from the isotropic electronic contribution.
-
-    Parameters
-    ----------
-    grid : dict
-        Grid dictionary from calculate_equilibrium_fields
-    fields : dict
-        Fields dictionary (must contain 'chi_or_par_eq' and 'chi_or_eq')
-    cmap : str
-        Colormap name (default: 'plasma')
-    num_levels : int
-        Number of contour levels
-    x_range, y_range : tuple, optional
-        Axis limits
-    show_image_charge : bool
-        Whether to show the image charge
-    full : bool
-        If True, mirror the right-half grid to x<0 and plot the full view.
-    electrode_position : str
-        One of {'bottom', 'top', 'left', 'right'}.
-
-    Returns
-    -------
-    fig : matplotlib.figure.Figure
-
-    """
-    grid, fields = _resolve_plot_data(result_or_grid, fields)
-    tensor_fields = {
-        r"$\chi^{\mathrm{or}}_\parallel$": fields["chi_or_par_eq"],
-        r"$\chi^{\mathrm{or}}_\perp$": fields["chi_or_eq"],
-    }
-
-    return plot_fields(
-        grid,
-        tensor_fields,
-        title="Orientational Susceptibility Tensor",
-        cmap=cmap,
-        num_levels=num_levels,
-        x_range=x_range,
-        y_range=y_range,
-        colorbar_label=r"$\chi^{\mathrm{or}}$",
         show_image_charge=show_image_charge,
         full=full,
         electrode_position=electrode_position,

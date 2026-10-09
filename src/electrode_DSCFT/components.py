@@ -113,14 +113,12 @@ class Solvent:
             self._dipole_moment = data["dipole_moment"]  # Debye
             self._molecular_volume = data["molecular_volume"]  # Angstrom^3
             self._polarizability = data["polarizability"]  # Angstrom^3
-            self._dielectric_constant = data.get("dielectric_constant")
         else:
             # Custom solvent
             self._name = kwargs.get("name", "custom")
             self._dipole_moment = kwargs["dipole_moment"]
             self._molecular_volume = kwargs["molecular_volume"]
             self._polarizability = kwargs["polarizability"]
-            self._dielectric_constant = kwargs.get("dielectric_constant")
 
         self._surface_gamma_kcal = float(surface_gamma)
         self._surface_length_angstrom = (
