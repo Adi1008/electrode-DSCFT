@@ -138,7 +138,7 @@ def _(
     solvents,
     volume_fractions,
 ):
-    reorganization_energy, g_noneq, g_eq = physics.calculate_reorganization_energy(
+    reorganization_energy, g_noneq, g_eq, contributions = physics.calculate_reorganization_energy(
         solvents,
         ion_R,
         ion_P,

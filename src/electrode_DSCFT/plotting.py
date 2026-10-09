@@ -246,15 +246,10 @@ def _norm_levels_ticks_from_data(
     values: ArrayLike,
     num_levels: int,
     fixed_range: Optional[Tuple[float, float]] = None,
-) -> Tuple[colors.Normalize, np.ndarray, np.ndarray, float, float, bool]:
-    """Compute a Normalize, levels, ticks for contouring and detect constant fields.
-
-    If `fixed_range` is provided (vmin, vmax), it is used directly (good for volume fractions 0..1).
-    Returns: norm, levels, ticks, vmin, vmax, is_constant
-    """
+) -> Tuple[colors.Normalize, np.ndarray, np.ndarray]:
+    """Return (norm, levels, ticks), using fixed_range=(vmin, vmax) when provided."""
     v = np.asarray(values).ravel()
 
-    # Check if the DATA is constant, independent of the fixed_range
     data_min, data_max = float(np.min(v)), float(np.max(v))
     is_constant = np.isclose(data_max, data_min)
 
@@ -271,7 +266,7 @@ def _norm_levels_ticks_from_data(
     norm = colors.Normalize(vmin=vmin, vmax=vmax)
     levels = np.linspace(vmin, vmax, num_levels)
     ticks = np.linspace(vmin, vmax, 6)
-    return norm, levels, ticks, vmin, vmax, is_constant
+    return norm, levels, ticks
 
 
 def _normalize_field_panels(
@@ -308,12 +303,11 @@ def _shared_color_scale(
     num_levels: int,
     fixed_range: Optional[Tuple[float, float]],
 ) -> Tuple[colors.Normalize, np.ndarray, np.ndarray]:
-    norm, levels, ticks, *_ = _norm_levels_ticks_from_data(
+    return _norm_levels_ticks_from_data(
         np.concatenate([values for _, values in panels]),
         num_levels,
         fixed_range=fixed_range,
     )
-    return norm, levels, ticks
 
 
 def _draw_scalar_panel(

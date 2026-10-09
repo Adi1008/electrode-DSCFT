@@ -6,54 +6,22 @@ import numpy as np
 
 
 def calculate_a_tilde(ion1_radius: float, ion2_radius: float) -> float:
-    """Calculate the length scale for non-dimensionalization.
-
-    Parameters
-    ----------
-    ion1_radius : float
-        Radius of first ion in Angstroms
-    ion2_radius : float
-        Radius of second ion in Angstroms
-
-    Returns
-    -------
-    float
-        Length scale a_tilde in Angstroms
-
-    """
+    """Return the harmonic-mean radius, using the same units as the inputs."""
     return 2 * ion1_radius * ion2_radius / (ion1_radius + ion2_radius)
 
 
 def calculate_bispherical_parameters(
     ion1_radius: float, ion2_radius: float, distance: float
 ) -> Tuple[float, float, float]:
-    """Calculate bispherical coordinate parameters.
+    """Return dimensionless boundary parameters (sigma1, sigma2) and focal length f.
 
-    Parameters
-    ----------
-    ion1_radius : float
-        Radius of first ion in meters
-    ion2_radius : float
-        Radius of second ion in meters
-    distance : float
-        Distance between center of ion and electrode surface in meters
-
-    Returns
-    -------
-    tuple
-        (sigma1, sigma2, f) where:
-        - sigma1: boundary parameter for ion 1
-        - sigma2: boundary parameter for ion 2
-        - f: focal length in dimensionless units
-
+    Radii and ion-center-to-electrode distance are in meters.
     """
-    # Non-dimensionalize
     a_tilde = calculate_a_tilde(ion1_radius, ion2_radius)
     a1 = ion1_radius / a_tilde
     a2 = ion2_radius / a_tilde
     distance_to_electrode_nd = distance / a_tilde
 
-    # Calculate sigma bounds
     sigma1 = np.arccosh(
         (distance_to_electrode_nd**2 + a1**2 - a2**2) / (a1 * distance_to_electrode_nd)
     )
@@ -61,7 +29,6 @@ def calculate_bispherical_parameters(
         (distance_to_electrode_nd**2 - a1**2 + a2**2) / (a2 * distance_to_electrode_nd)
     )
 
-    # Calculate focal length
     f = a1 * np.sinh(sigma1)  # Could also use: f = -a2 * np.sinh(sigma2)
 
     return sigma1, sigma2, f
@@ -70,30 +37,12 @@ def calculate_bispherical_parameters(
 def construct_bispherical_grid(
     ion1, ion2, distance: float, sigma_points: int = 100, tau_points: int = 200
 ):
-    """Construct a bispherical coordinate grid for two ions.
+    """Build the solvent grid for ion1 and its electrode image ion2.
 
-    Parameters
-    ----------
-    ion1 : Ion
-        First ion object representing the ion near the electrode
-    ion2 : Ion
-        Second ion object representing the ion's image charge in the electrode
-    distance : float
-        Distance between center of ion1 and electrode surface in Angstroms
-    sigma_points : int
-        Number of points in sigma direction
-    tau_points : int
-        Number of points in tau direction
-
-    Returns
-    -------
-    dict
-        Dictionary containing:
-        - sigma, tau: bispherical coordinate arrays
-        - x, z: Cartesian coordinate arrays in Angstroms
-        - ion1_center_z, ion2_center_z: ion center positions in Angstroms
-        - parameters: dict with a_tilde, sigma1, sigma2, f, etc.
-
+    Input distance is from the ion center to the electrode in Angstroms.
+    Return a dict of (tau_points, sigma_points) coordinate arrays, integration
+    factors, and ion metadata. Cartesian x/z and ion centers are in Angstroms;
+    stored radii, distance, and a_tilde are in meters; *_nd arrays are dimensionless.
     """
     ion1_radius = ion1.radius_si
     ion2_radius = ion2.radius_si
@@ -104,17 +53,14 @@ def construct_bispherical_grid(
             f"You entered {distance * 1e10:.2f} Å as the distance from the center of the {ion1.name} ion to the electrode surface. However, the radius of the {ion1.name} ion is {ion1_radius * 1e10:.2f} Å. The distance to the electrode surface must be greater than the radius of the ion so that the ion does not ''overlap'' with the electrode."
         )
 
-    # Calculate parameters
     a_tilde = calculate_a_tilde(ion1_radius, ion2_radius)
     sigma1, sigma2, f = calculate_bispherical_parameters(
         ion1_radius, ion2_radius, distance
     )
 
-    # Non-dimensionalized radii
     a1 = ion1_radius / a_tilde
     a2 = ion2_radius / a_tilde
 
-    # Create grid
     tau_vals = np.linspace(np.pi, 0, tau_points)
     sigma_vals = np.linspace(sigma1, 1e-5, sigma_points, endpoint=True)
     sigma, tau = np.meshgrid(sigma_vals, tau_vals)
@@ -123,11 +69,9 @@ def construct_bispherical_grid(
     x = f * np.sin(tau) / (np.cosh(sigma) - np.cos(tau))
     z = f * np.sinh(sigma) / (np.cosh(sigma) - np.cos(tau))
 
-    # Scale to Angstroms
     x_angstrom = x * a_tilde * 1e10
     z_angstrom = z * a_tilde * 1e10
 
-    # Ion centers in Angstroms
     ion1_center_z = f / np.tanh(sigma1) * a_tilde * 1e10
     ion2_center_z = f / np.tanh(sigma2) * a_tilde * 1e10
 

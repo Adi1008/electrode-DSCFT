@@ -622,7 +622,6 @@ def _make_cavity_setup(
 
     image_charge = _make_image_charge(ion, image_charge_factor)
 
-    # Get solvent properties
     alpha, v, mu_bar = _make_solvent_arrays(solvents)
     bulk_volume_fractions = np.array(bulk_volume_fractions)
     v_tilde = np.sum(bulk_volume_fractions * v)
@@ -633,14 +632,12 @@ def _make_cavity_setup(
             "Surface field requested via surface_gamma, but no surface_length was provided."
         )
 
-    # Scaling
     grid = geometry.construct_bispherical_grid(
         ion, image_charge, distance_to_electrode, sigma_points, tau_points
     )
     a_tilde = grid["parameters"]["a_tilde"]
     f = grid["parameters"]["f"]
 
-    # Constants structure
     csts = _calculate_constants(alpha, v, mu_bar, f, a_tilde, v_tilde, temperature)
     csts["kcal_beta"] = float(constants.calculate_kcalbeta(temperature))
     csts["surface_gamma_kcal"] = surface_gamma
@@ -681,7 +678,6 @@ def _calculate_fields(setup, kind, ion, final_ion=None):
     }
     shape = grid["sigma"].shape
 
-    # Calculate displacement fields
     D_x, D_z = _calculate_displacement_fields([ion.charge, image_charge.charge], grid)
     D_initial = {
         "D_x": D_x,
@@ -703,8 +699,7 @@ def _calculate_fields(setup, kind, ion, final_ion=None):
     eps_eq = 1.0 + chi_el_eq + chi_or_eq
     eps_op_eq = 1.0 + chi_el_eq
 
-    # Local field direction from D (consistent with your current scalar constitutive assumption)
-    # n_x = D_x/|D|, n_z = D_z/|D| (for plotting/quiver)
+    # The scalar constitutive relation keeps the local field parallel to D.
     field_dir_x, field_dir_z = _field_direction_array(D_x, D_z)
 
     # Epsilon tensor components in electrode basis:
@@ -713,7 +708,6 @@ def _calculate_fields(setup, kind, ion, final_ion=None):
         D_x, D_z, chi_el_eq, chi_or_eq, chi_or_par_eq
     )
 
-    # Store volume fractions
     local_volume_fractions_grid = {
         solvent.name: np.ascontiguousarray(
             res["local_volume_fractions"][:, i_solvent]
@@ -769,7 +763,6 @@ def _calculate_fields(setup, kind, ion, final_ion=None):
         )
     )
 
-    # Calculate solvation free energy
     integral_scale = grid["tau_gap"] * grid["sigma_gap"] / csts["kcal_beta"]
     energy_contributions = {
         name: float(trapezoid(trapezoid(field, axis=0), axis=0) * integral_scale)
@@ -892,16 +885,14 @@ def calculate_reorganization_energy(
     tau_points=100,
     image_charge_factor: float = -1.0,
     temperature: float = DEFAULT_TEMP,
-    verbose=True,
     surface_length=None,
     use_product_curve: bool = True,
-    return_components: bool = False,
 ):
     """Calculate reorganization energy for charge transfer.
 
     Set use_product_curve=False to compute on the reactant curve.
-    By default return (lambda, G_noneq, G_eq), in kcal/mol. With
-    return_components=True, append a dictionary of component differences.
+    Return (lambda, G_noneq, G_eq, contributions), in kcal/mol, where
+    contributions is a dictionary of component differences.
     On the product curve these are G_i(P|R) - G_i(P|P), with the product
     cavity used for both states. Composition and permanent orientations
     are frozen in P|R while electronic polarization relaxes. The common
@@ -909,12 +900,8 @@ def calculate_reorganization_energy(
     contributions may have either sign, including polarization, even though
     each state's polarization energy is nonnegative.
     """
-    _validate_volume_fractions(bulk_volume_fractions, solvents)
-
     curve_ion = ion_product if use_product_curve else ion_reactant
     frozen_charge = ion_reactant.charge if use_product_curve else ion_product.charge
-    final_ion = ion_product if use_product_curve else ion_reactant
-    eq_label = "G_P" if use_product_curve else "G_R"
 
     noneq_ion = components.Ion(
         charge=frozen_charge,
@@ -935,28 +922,21 @@ def calculate_reorganization_energy(
         surface_length,
     )
 
-    noneq_result = _calculate_fields(setup, "nonequilibrium", noneq_ion, final_ion)
+    noneq_result = _calculate_fields(setup, "nonequilibrium", noneq_ion, curve_ion)
     g_noneq = noneq_result.energy_kcal_mol
 
     eq_result = _calculate_fields(setup, "equilibrium", curve_ion)
     g_eq = eq_result.energy_kcal_mol
 
     lambda_reorg = g_noneq - g_eq
-    if verbose:
-        print(f"G_N = {g_noneq} kcal/mol")
-        print(f"{eq_label} = {g_eq} kcal/mol")
-        print(f"lambda = {lambda_reorg} kcal/mol")
-
-    if return_components:
-        contributions = {
-            name: (
-                noneq_result.energy_contributions_kcal_mol[name]
-                - eq_result.energy_contributions_kcal_mol[name]
-            )
-            for name in FREE_ENERGY_COMPONENTS
-        }
-        return lambda_reorg, g_noneq, g_eq, contributions
-    return lambda_reorg, g_noneq, g_eq
+    contributions = {
+        name: (
+            noneq_result.energy_contributions_kcal_mol[name]
+            - eq_result.energy_contributions_kcal_mol[name]
+        )
+        for name in FREE_ENERGY_COMPONENTS
+    }
+    return lambda_reorg, g_noneq, g_eq, contributions
 
 
 def calculate_g_curves(
@@ -975,67 +955,17 @@ def calculate_g_curves(
     overpotential=0.0,
     surface_length=None,
 ):
-    """Calculate free energy curves for reactant and product states along charge transfer reaction coordinate.
+    """Return (zeta, G_R, G_P) arrays, with free energies in kcal/mol.
 
-    The reaction coordinate (zeta) interpolates the ion charge from the initial
-    (reactant) state to the final (product) state:
+    At each zeta, equilibrate the solvent to q_initial + (q_final - q_initial)*zeta
+    in each surface's fixed cavity, then evaluate its frozen-solvent energy at
+    that surface's actual ion charge, allowing electronic polarization to relax.
+    Equilibrium references give G_R(0) = 0 and G_P(1) = overpotential,
+    independently of which zeta values are sampled.
 
-        q(zeta) = q_initial + (q_final - q_initial) × zeta
-
-    Two free energy curves are calculated:
-    - G_R(zeta): Free energy on the reactant surface (initial ion geometry)
-    - G_P(zeta): Free energy on the product surface (final ion geometry)
-
-    Parameters
-    ----------
-    solvents : list of Solvent
-        Solvents in the mixture
-    initial_ion : Ion
-        Ion in the initial (reactant) state
-    final_ion : Ion
-        Ion in the final (product) state
-    bulk_volume_fractions : array-like
-        Volume fractions of solvents (must sum to 1)
-    distance : float
-        Distance from ion center to electrode surface (Angstroms)
-    num_points : int, optional
-        Number of points along reaction coordinate (default: 10)
-    zeta_range : tuple, optional
-        Range of reaction coordinate (default: (-0.5, 1.5))
-    sigma_points : int, optional
-        Grid points in sigma direction (default: 100)
-    tau_points : int, optional
-        Grid points in tau direction (default: 100)
-    image_charge_factor : float, optional
-        Effective image charge scaling in [-1, 1] (default: -1.0)
-    verbose : bool, optional
-        Show progress information (default: True)
-
-    Returns
-    -------
-    zeta : ndarray
-        Reaction coordinate values
-    G_R : ndarray
-        Free energy on reactant surface (kcal/mol)
-    G_P : ndarray
-        Free energy on product surface (kcal/mol)
-
-    Notes
-    -----
-    At zeta = 0, the system is in the reactant (initial) state.
-    At zeta = 1, the system is in the product (final) state.
-
-    G_R(zeta) is computed by equilibrating the solvent to the intermediate charge q(zeta)
-    while maintaining the initial ion geometry, then evaluating the free energy with
-    the actual initial charges.
-
-    G_P(zeta) is computed by equilibrating the solvent to the intermediate charge q(zeta)
-    while maintaining the final ion geometry, then evaluating the free energy with
-    the actual final charges.
-
+    Distance is from the ion center to the electrode in Angstroms; overpotential
+    is an energy offset in kcal/mol. Set verbose=False to hide the progress bar.
     """
-    _validate_volume_fractions(bulk_volume_fractions, solvents)
-
     # Each surface keeps its cavity at every charge, so build its grid and
     # constants once instead of at every point of the reaction coordinate.
     setup_R, setup_P = (
@@ -1053,30 +983,25 @@ def calculate_g_curves(
         for ion in (initial_ion, final_ion)
     )
 
-    # Calculate reference free energies (Equilibrium)
     g_reactant_ref = _calculate_fields(
         setup_R, "equilibrium", initial_ion
     ).energy_kcal_mol
 
     g_product_ref = _calculate_fields(setup_P, "equilibrium", final_ion).energy_kcal_mol
 
-    # Initialize reaction coordinate and free energy arrays
     zeta_vals = np.linspace(zeta_range[0], zeta_range[1], num_points, endpoint=True)
     g_reactant = np.zeros(num_points)
     g_product = np.zeros(num_points)
 
     for i, zeta in enumerate(tqdm(zeta_vals, desc="Calculating", disable=not verbose)):
-        # Interpolate charge along reaction coordinate
         intermediate_charge = (
             initial_ion.charge + (final_ion.charge - initial_ion.charge) * zeta
         )
 
-        # Create intermediate ion with reactant geometry
         intermediate_ion_R = components.Ion(
             charge=intermediate_charge, radius=initial_ion.radius_angstroms
         )
 
-        # Create intermediate ion with product geometry
         intermediate_ion_P = components.Ion(
             charge=intermediate_charge, radius=final_ion.radius_angstroms
         )
@@ -1096,32 +1021,5 @@ def calculate_g_curves(
     # The equilibrium references already fix the zeros at zeta=0 and zeta=1.
     # Subtracting sampled minima would make energies depend on plotting points.
     g_product += overpotential
-
-    if verbose:
-        print("\nFree energy curve calculation complete")
-        idx_0 = np.argmin(np.abs(zeta_vals))
-        idx_1 = np.argmin(np.abs(zeta_vals - 1.0))
-        print(f"G_R(zeta=0) = {g_reactant[idx_0]:.2f} kcal/mol (should be ~0)")
-        print(f"G_P(zeta=1) = {g_product[idx_1]:.2f} kcal/mol")
-
-        # Find crossing point if curves cross
-        for i in range(len(zeta_vals) - 1):
-            if (g_reactant[i] - g_product[i]) * (
-                g_reactant[i + 1] - g_product[i + 1]
-            ) < 0:
-                # Linear interpolation to find crossing
-                zeta_cross = zeta_vals[i] + (zeta_vals[i + 1] - zeta_vals[i]) * (
-                    g_product[i] - g_reactant[i]
-                ) / (
-                    (g_reactant[i + 1] - g_product[i + 1])
-                    - (g_reactant[i] - g_product[i])
-                )
-                g_cross = g_reactant[i] + (g_reactant[i + 1] - g_reactant[i]) * (
-                    zeta_cross - zeta_vals[i]
-                ) / (zeta_vals[i + 1] - zeta_vals[i])
-                print(
-                    f"Curves cross at zeta ≈ {zeta_cross:.3f}, G ≈ {g_cross:.2f} kcal/mol"
-                )
-                break
 
     return zeta_vals, g_reactant, g_product

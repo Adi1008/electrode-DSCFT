@@ -152,15 +152,14 @@ lambda_reorg, G_N, G_P, lambda_components = physics.calculate_reorganization_ene
     bulk_volume_fractions=volume_fractions,
     distance_to_electrode=5.0,  # Angstroms
     image_charge_factor=-1.0,
-    return_components=True,
 )
 
 print(f"Reorganization energy: {lambda_reorg:.2f} kcal/mol")
 print(lambda_components)
 ```
 
-By default the function still returns `(lambda_reorg, G_N, G_P)`.
-With `return_components=True`, the fourth item contains the signed differences
+The function returns `(lambda_reorg, G_N, G_P, lambda_components)`.
+The fourth item contains the signed differences
 $\lambda_i=G_i(P|R)-G_i(P|P)$, which sum to the total reorganization energy.
 This includes `polarization` and `field` (and `surface` when present).
 In $P|R$, the product charge acts on the frozen reactant composition and

@@ -115,7 +115,7 @@ def dscft_lambda_kcal_mol(charge_reactant, charge_product, image_charge_factor):
     ion_product = components.Ion(
         charge=charge_product, radius=ION_RADIUS_ANGSTROM, name="product"
     )
-    lambda_reorg, _, _ = physics.calculate_reorganization_energy(
+    lambda_reorg, _, _, _ = physics.calculate_reorganization_energy(
         solvents=[LINEAR_SOLVENT],
         ion_reactant=ion_reactant,
         ion_product=ion_product,
@@ -124,7 +124,6 @@ def dscft_lambda_kcal_mol(charge_reactant, charge_product, image_charge_factor):
         sigma_points=GRID_POINTS,
         tau_points=GRID_POINTS,
         image_charge_factor=image_charge_factor,
-        verbose=False,
     )
     return lambda_reorg
 
@@ -352,7 +351,7 @@ def test_surface_reference_preserves_fixed_cavity_reorganization(
     use_product_curve, expected
 ):
     """Both lambda constructions retain the energies from before background subtraction."""
-    lam, _, _ = physics.calculate_reorganization_energy(
+    lam, _, _, _ = physics.calculate_reorganization_energy(
         solvents=[
             components.Solvent("water", surface_gamma=-0.5),
             components.Solvent("meoh"),
@@ -364,7 +363,6 @@ def test_surface_reference_preserves_fixed_cavity_reorganization(
         sigma_points=12,
         tau_points=12,
         surface_length=2.0,
-        verbose=False,
         use_product_curve=use_product_curve,
     )
     assert lam == pytest.approx(expected, rel=0.0, abs=1e-8)
@@ -520,7 +518,7 @@ def test_calculate_reorganization_energy(
     ionR = components.Ion(initial_ion_name)
     ionP = components.Ion(final_ion_name)
     solvents = [components.Solvent(s) for s in solvent_names]
-    lambda_reorg, _, _ = physics.calculate_reorganization_energy(
+    lambda_reorg, _, _, _ = physics.calculate_reorganization_energy(
         solvents,
         ionR,
         ionP,
@@ -529,7 +527,6 @@ def test_calculate_reorganization_energy(
         sigma_points=sigma_points,
         tau_points=tau_points,
         image_charge_factor=image_charge_factor,
-        verbose=False,
         use_product_curve=use_product_curve,
     )
     assert np.isclose(lambda_reorg, expected)
@@ -600,7 +597,7 @@ def test_calculate_g_curves(
 def test_unchanged_charge_has_zero_reorganization_in_mixture():
     """Freezing an equilibrium mixture without changing charge costs no energy."""
     ion = components.Ion("fe2hydrated")
-    lam, _, _ = physics.calculate_reorganization_energy(
+    lam, _, _, _ = physics.calculate_reorganization_energy(
         solvents=[components.Solvent("water"), components.Solvent("meoh")],
         ion_reactant=ion,
         ion_product=ion,
@@ -608,7 +605,6 @@ def test_unchanged_charge_has_zero_reorganization_in_mixture():
         distance_to_electrode=5.0,
         sigma_points=12,
         tau_points=12,
-        verbose=False,
     )
     assert lam == pytest.approx(0.0, abs=1e-8)
 
@@ -748,10 +744,10 @@ def test_curves_and_reorganization_build_each_cavity_grid_once(monkeypatch):
     product = components.Ion(charge=2, radius=3.5)
     opts = dict(
         solvents=[components.Solvent("water")], bulk_volume_fractions=[1.0],
-        sigma_points=8, tau_points=8, verbose=False,
+        sigma_points=8, tau_points=8,
     )
     physics.calculate_g_curves(
-        initial_ion=reactant, final_ion=product, distance=6.0, num_points=4, **opts
+        initial_ion=reactant, final_ion=product, distance=6.0, num_points=4, verbose=False, **opts
     )
     assert built == [3.0, 3.5]
     built.clear()
@@ -853,8 +849,8 @@ def test_reorganization_components_use_each_state(use_product_curve):
         sigma_points=8, tau_points=8, surface_length=2.0,
     )
     lam, g_noneq, g_eq, terms = physics.calculate_reorganization_energy(
-        ion_reactant=reactant, ion_product=product, verbose=False,
-        use_product_curve=use_product_curve, return_components=True, **kwargs
+        ion_reactant=reactant, ion_product=product,
+        use_product_curve=use_product_curve, **kwargs
     )
     curve = product if use_product_curve else reactant
     frozen_charge = reactant.charge if use_product_curve else product.charge
