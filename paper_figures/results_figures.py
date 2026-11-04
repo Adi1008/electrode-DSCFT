@@ -19,7 +19,7 @@ with app.setup:
     import matplotlib as mpl
     import matplotlib.pyplot as plt
     import numpy as np
-    from matplotlib.colors import Normalize
+    from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize
     from matplotlib.patches import Circle, Rectangle
     from scipy.integrate import trapezoid
 
@@ -37,7 +37,7 @@ with app.setup:
     WALL = 0.0  # a solvent-excluding wall without an image charge
     GRID = 200  # bispherical grid points along sigma and tau (pure solvents)
     MIXTURE_GRID = 160  # mixtures; within 0.002 kcal/mol of a 300-point grid
-    FINE_GRID = 1000  # local-density histograms in Fig. 3
+    FINE_GRID = 1000  # local reorganization maps and densities in Fig. 3
 
     WATER = dict(name="water", dipole_moment=1.85, molecular_volume=30.0, polarizability=1.45)
     METHANOL = dict(name="methanol", dipole_moment=1.70, molecular_volume=67.3, polarizability=3.29)
@@ -65,22 +65,35 @@ with app.setup:
         "field": "#B5609E",
     }
     COMPONENT_LABELS = {
-        "total": r"$\lambda$",
+        "total": "total",
         "translation": r"$\lambda_{\mathrm{t}}$",
         "mixing": r"$\lambda_{\mathrm{m}}$",
         "orientational": r"$\lambda_{\mathrm{or}}$",
         "polarization": r"$\lambda_{\mathrm{p}}$",
         "field": r"$\lambda_{\mathrm{field}}$",
     }
-    CAPACITY_BLUES = ["#45A2D3", "#2383BA", "#126398", "#083C70"]
+    # Ordered parameter families: one hue each, darker for larger values.
+    CAPACITY_BLUES = ["#6BB6DE", "#3A95CB", "#1B74B0", "#0D548E", "#08306B"]
     CONTRAST_GREENS = ["#8FD1B4", "#4FB28B", "#1E8761", "#0A573B"]
+    # Local reorganization maps: white through orange to brown.
+    W_LAMBDA_CMAP = LinearSegmentedColormap.from_list(
+        "w_lambda",
+        [(0.0, "#FFFFFF"), (0.3, "#FBE3CC"), (0.6, "#F0A05A"), (0.82, "#C8560E"), (1.0, "#3B1600")],
+    )
+    IMAGE_TINT = "#F8DCC4"  # light orange, the image gap in Fig. 3(a), as in the maps
+    W_CONTOUR = 0.01  # k_BT per molecule; the contour of strongly contributing solvent in Fig. 3
+    ELECTRODE_GRAY = "0.45"
+    ELECTRODE_WIDTH = 0.6  # drawn thickness of the electrode in maps, in units of a
     LINEAR = dict(color="black", linestyle=(0, (5, 3)), linewidth=1.2)
     BASELINE = dict(color="0.82", linewidth=0.6, zorder=0)
     TOTAL_WIDTH = 1.9
     COMPONENT_WIDTH = 1.3
     COMPONENT_DASH = (0, (4.5, 2.2))
     LABEL_SIZE = 7.5
+    LABEL_GAP = 3.0  # points between a direct label and the curve it names
     FIG_WIDTH = 7.0  # inches, REVTeX two-column text width
+    FIG_HEIGHT = 2.42  # inches, every one-row figure
+    PANEL_BOTTOM, PANEL_HEIGHT = 0.45, 1.75  # inches
 
 
 @app.cell(hide_code=True)
@@ -89,7 +102,9 @@ def _():
     # Results figures for the electrode-DSCFT manuscript
 
     This notebook regenerates the five consolidated Results figures from the
-    `electrode_DSCFT` package. Every reorganization energy, local field,
+    `electrode_DSCFT` package. Figures 1 to 5 here are, in order, the manuscript figures
+    labeled `fig:res_ion`, `fig:res_capacity`, `fig:res_electrode`, `fig:res_nonpolar`, and
+    `fig:res_water_methanol`. Every reorganization energy, local field,
     composition, and energy density comes from the package's public solver
     functions:
 
@@ -213,24 +228,68 @@ def new_figure(height, boxes):
 
 
 @app.function
-def three_panels(height=2.25, bottom=0.42, size=1.62, lefts=(0.5, 2.88, 5.24), width=1.7):
-    """Figure with three square-ish panels in a row."""
-    return new_figure(height, [(left, bottom, width, size) for left in lefts])
+def three_panels(width=1.7, gap=0.66, left=0.52):
+    """Figure with three equal panels in a row, separated by equal gaps (inches)."""
+    lefts = [left + i * (width + gap) for i in range(3)]
+    return new_figure(FIG_HEIGHT, [(x, PANEL_BOTTOM, width, PANEL_HEIGHT) for x in lefts])
 
 
 @app.function
-def panel_label(ax, letter, x=-0.27, y=1.02):
-    """Place a panel label (a), (b), ... at the upper left of an axis."""
-    ax.text(x, y, f"({letter})", transform=ax.transAxes, ha="left", va="bottom", fontsize=9)
+def panel_label(ax, letter, inset=0.46):
+    """Panel label (a), (b), ... placed `inset` inches left of the axis, above its top."""
+    box = ax.get_position()
+    x = -inset / (box.width * FIG_WIDTH)
+    ax.text(x, 1.0 + 0.05 / (box.height * FIG_HEIGHT), f"({letter})", transform=ax.transAxes,
+            ha="left", va="bottom", fontsize=9)
 
 
 @app.function
 def label(ax, x, y, text, color="black", **kwargs):
-    """Direct label in data coordinates, colored like its curve."""
+    """Free-standing text in data coordinates (headers, notes)."""
     kwargs.setdefault("ha", "left")
     kwargs.setdefault("va", "center")
     kwargs.setdefault("fontsize", LABEL_SIZE)
     return ax.text(x, y, text, color=color, **kwargs)
+
+
+@app.function
+def curve_label(ax, x, y, text, color="black", side="above", gap=LABEL_GAP, **kwargs):
+    """Name a curve: anchor at its point (x, y) and offset the text by `gap` points.
+
+    The offset is in points, not data units, so every label sits the same
+    distance from its curve whatever the axis scale. `side` says where the
+    text goes relative to the point: above, below, left, right, or a
+    corner such as 'above left'.
+    """
+    vertical = {"above": (1, "bottom"), "below": (-1, "top")}
+    horizontal = {"left": (-1, "right"), "right": (1, "left")}
+    words = side.split()
+    sy, va = next((vertical[w] for w in words if w in vertical), (0, "center"))
+    sx, ha = next((horizontal[w] for w in words if w in horizontal), (0, "center"))
+    scale = gap / np.hypot(sx, sy) if (sx or sy) else 0.0
+    kwargs.setdefault("ha", ha)
+    kwargs.setdefault("va", va)
+    kwargs.setdefault("fontsize", LABEL_SIZE)
+    return ax.annotate(text, (x, y), xytext=(sx * scale, sy * scale), textcoords="offset points",
+                       color=color, annotation_clip=False, **kwargs)
+
+
+@app.function
+def on_curve(x, xs, ys):
+    """The point of the curve (xs, ys) at abscissa x."""
+    return x, float(np.interp(x, xs, ys))
+
+
+@app.function
+def electrode(ax, name, ylim):
+    """Draw the electrode (z < 0) in a map, labeled vertically; maps use units of a.
+
+    Every map shows the same thickness, ELECTRODE_WIDTH, so the panels match.
+    """
+    ax.add_patch(Rectangle((-10, -100), 10, 200, color=ELECTRODE_GRAY, lw=0, zorder=2))
+    y = ylim[0] + 0.22 * (ylim[1] - ylim[0])
+    ax.text(-ELECTRODE_WIDTH / 2, y, name, ha="center", va="center", fontsize=7, color="white",
+            rotation=90, zorder=4)
 
 
 @app.function
@@ -449,8 +508,10 @@ def _():
     mo.md(r"""
     ## Figure 1. Vary the ion: alignment, saturation, and reorganization
 
-    (a) $\varepsilon_{\mathrm r}=|\mathbf D|/(\varepsilon_0|\mathbf E|)$, the constitutive ratio (not the
-    differential response), around a $+3$ ion with $a=3.31$ Å at $d=5$ Å from a metal.
+    (a) $\varepsilon_{\mathrm r}/\varepsilon_{\mathrm s}$, where
+    $\varepsilon_{\mathrm r}=|\mathbf D|/(\varepsilon_0|\mathbf E|)$ is the constitutive ratio (not the
+    differential response), around a $+3$ ion with $a=3.31$ Å at $d=5$ Å from a metal (left).
+    The color scale starts at $\varepsilon_\infty/\varepsilon_{\mathrm s}$, the value once the dipoles are fully aligned.
     (b) Mean dipole alignment with the local field along the outward normal ray drawn in (a).
     (c) $\lambda$ versus cavity radius at $d=5$ Å, with the common geometry-matched linear response.
     """)
@@ -488,50 +549,54 @@ def compute_figure1():
 
 @app.function
 def plot_figure1(data):
+    h, b = PANEL_HEIGHT, PANEL_BOTTOM
     fig, (ax_a, ax_b, ax_c) = new_figure(
-        2.25, [(0.42, 0.42, 1.62, 1.62), (2.98, 0.42, 1.72, 1.62), (5.2, 0.42, 1.72, 1.62)]
+        FIG_HEIGHT, [(0.42, b, h, h), (3.0, b, 1.62, h), (5.28, b, 1.62, h)]
     )
-    cax = fig.add_axes([2.1 / FIG_WIDTH, 0.42 / 2.25, 0.07 / FIG_WIDTH, 1.62 / 2.25])
+    cax = fig.add_axes([(0.42 + h + 0.06) / FIG_WIDTH, b / FIG_HEIGHT, 0.07 / FIG_WIDTH, h / FIG_HEIGHT])
     eps_inf, eps_s = data["eps"]
 
-    # (a) Response map, mirrored about the ion axis (the problem is axisymmetric).
+    # (a) Response map in units of a, electrode on the left, mirrored about the
+    # ion axis (the problem is axisymmetric).
     m = data["map"]
-    norm = Normalize(vmin=eps_inf, vmax=eps_s)
+    z, x, d = m["z"] / RADIUS, m["x"] / RADIUS, DISTANCE / RADIUS
+    norm = Normalize(vmin=eps_inf / eps_s, vmax=1.0)
     for sign in (1, -1):
-        mesh = ax_a.pcolormesh(sign * m["x"], m["z"], m["eps_r"], shading="gouraud",
+        mesh = ax_a.pcolormesh(z, sign * x, m["eps_r"] / eps_s, shading="gouraud",
                                cmap="viridis", norm=norm, rasterized=True)
-    ax_a.add_patch(Rectangle((-20, -5), 40, 5, color="0.55", lw=0))
-    ax_a.add_patch(Circle((0, DISTANCE), RADIUS, facecolor="white", edgecolor="black", lw=0.6))
-    ax_a.text(0, DISTANCE, r"$+3$", ha="center", va="center", fontsize=8)
-    ax_a.text(0, -1.0, "metal", ha="center", va="center", fontsize=7, color="white")
-    ax_a.annotate("", xy=(0, 16.6), xytext=(0, DISTANCE + RADIUS),
-                  arrowprops=dict(arrowstyle="-|>", color="white", lw=0.9, shrinkA=0, shrinkB=0,
+    electrode(ax_a, "metal", ylim=(-2.95, 2.95))
+    ax_a.add_patch(Circle((d, 0), 1, facecolor="white", edgecolor="black", lw=0.6, zorder=3))
+    ax_a.text(d, 0, r"$+3$", ha="center", va="center", fontsize=8, zorder=4)
+    ray_end = d + 1 + 8 / RADIUS  # the 8 Angstrom ray of panel (b)
+    ax_a.annotate("", xy=(ray_end, 0), xytext=(d + 1, 0),
+                  arrowprops=dict(arrowstyle="-|>", color="black", lw=0.9, shrinkA=0, shrinkB=0,
                                   linestyle=(0, (3, 2)), mutation_scale=7))
-    ax_a.text(0.5, 14.8, "(b)", color="white", fontsize=7, ha="left", va="center")
-    ax_a.set(xlim=(-9, 9), ylim=(-2, 17.5), aspect="equal")
-    ax_a.set_xlabel(r"parallel, $x$ [Å]")
-    ax_a.set_ylabel(r"normal, $z$ [Å]")
-    ax_a.set_xticks([-8, -4, 0, 4, 8])
-    ax_a.set_yticks([0, 4, 8, 12, 16])
+    curve_label(ax_a, ray_end - 0.1, 0.0, "(b)", side="above", fontsize=7, gap=4)
+    ax_a.set(xlim=(-ELECTRODE_WIDTH, 5.3), ylim=(-2.95, 2.95), aspect="equal")
+    ax_a.set_xlabel(r"$z/a$")
+    ax_a.set_ylabel(r"$x/a$")
+    ax_a.set_xticks([0, 1, 2, 3, 4, 5])
+    ax_a.set_yticks([-2, -1, 0, 1, 2])
     bar = fig.colorbar(mesh, cax=cax)
-    bar.set_ticks([2, 4, 6, 8, 10, 12])
+    bar.set_ticks([0.25, 0.5, 0.75, 1.0])
+    bar.set_ticklabels(["0.25", "0.5", "0.75", "1"])
     bar.ax.tick_params(direction="out", length=2, width=0.5, labelsize=7, right=True)
     bar.outline.set_linewidth(0.5)
-    bar.set_label(r"$\varepsilon_{\mathrm{r}}=|\mathbf{D}|/(\varepsilon_0|\mathbf{E}|)$", labelpad=2)
+    bar.ax.set_title(r"$\varepsilon_{\mathrm{r}}/\varepsilon_{\mathrm{s}}$", fontsize=8, pad=4, loc="left")
 
-    # (b) Alignment along the outward ray.
+    # (b) Alignment along the outward ray, labels in one row at <cos theta> = 0.3.
     ax_b.axhline(0, color="0.55", lw=0.7)
     ax_b.axhline(1, color="0.55", lw=0.7, ls=(0, (2, 2)))
-    label(ax_b, 7.8, 0.94, "perfect alignment", "0.4", ha="right", va="top")
-    label(ax_b, 0.15, 0.03, r"neutral, $q=0$", "0.4", ha="left", va="bottom")
+    curve_label(ax_b, 7.6, 1.0, "perfect alignment", "0.4", side="below", ha="right")
+    curve_label(ax_b, 0.25, 0.0, r"neutral, $q=0$", "0.4", side="below", ha="left")
+    row = 0.3
     for q, (r, align) in data["rays"].items():
         keep = r <= 8.2
         ax_b.plot(r[keep], align[keep], color=CHARGE_COLORS[q])
-        # Inline label on the curve, staggered along r - a.
-        x = {1: 0.9, 2: 1.9, 3: 2.9, 4: 3.9}[q]
-        label(ax_b, x, np.interp(x, r, align), rf"$+{q}$", CHARGE_COLORS[q], ha="center",
-              bbox=dict(facecolor="white", edgecolor="none", pad=0.6))
-    ax_b.set(xlim=(0, 8), ylim=(-0.05, 1.05))
+        x_row = r[np.argmax(align < row)]  # where this curve crosses the label row
+        label(ax_b, x_row, row, rf"$+{q}$", CHARGE_COLORS[q], ha="center",
+              bbox=dict(facecolor="white", edgecolor="none", pad=0.25))
+    ax_b.set(xlim=(0, 8), ylim=(-0.16, 1.06))
     ax_b.set_xlabel(r"$r-a$ [Å]")
     ax_b.set_ylabel(r"$\langle\cos\theta\rangle$")
 
@@ -541,17 +606,21 @@ def plot_figure1(data):
     for q, values in data["lam"].items():
         ax_c.plot(radii, values, color=CHARGE_COLORS[q])
         text = rf"$+{q}\to{q - 1:+d}$".replace("+0", "0")
-        if q == 4:  # below its curve, clear of +3 -> +2
-            label(ax_c, 1.1, values[0] - 0.9, text, CHARGE_COLORS[q], va="top")
-        else:
-            label(ax_c, 1.1, values[0] + 0.9, text, CHARGE_COLORS[q], va="bottom")
-    label(ax_c, 3.15, 30.5, "linear response", "black", va="bottom")
+        # All four labels start at a = 1.16 A. The +1 -> 0 label goes below its
+        # falling curve (the linear curve is above it), placed by the curve's height
+        # at a = 2 A, just past the label's right end, so the whole label clears the
+        # curve; +4 -> +3 goes below its curve, clear of +3 -> +2.
+        x_anchor = 2.0 if q == 1 else 1.16
+        side = "below" if q in (1, 4) else "above"
+        curve_label(ax_c, 1.16, np.interp(x_anchor, radii, values), text, CHARGE_COLORS[q],
+                    side=side, ha="left")
+    curve_label(ax_c, *on_curve(2.2, radii, data["linear"]), "linear response", side="above right")
     ax_c.set(xlim=(1, 4.8), ylim=(0, 48))
     ax_c.set_xlabel(r"$a$ [Å]")
     ax_c.set_ylabel(r"$\lambda$ [kcal/mol]")
 
     for ax, letter in zip((ax_a, ax_b, ax_c), "abc"):
-        panel_label(ax, letter, x=-0.3 if letter == "a" else -0.27)
+        panel_label(ax, letter, inset=0.42 if letter == "a" else 0.46)
     return fig
 
 
@@ -575,10 +644,16 @@ def _():
     mo.md(r"""
     ## Figure 2. Vary the solvent: identical permittivities, different capacities
 
-    Four model liquids share $\varepsilon_\infty=1.8$ and $\varepsilon_{\mathrm s}=8$ but differ in the
-    dipole density $\bar\mu/v$, which is the saturated orientational polarization.
-    (a) Pure-solvent constitutive law $P_{\mathrm{or}}=(\bar\mu/v)\,L(\beta\bar\mu E)$.
-    (b) $\lambda(d)$ for $+3\to+2$, $a=3.31$ Å, metal.
+    Five model liquids share $\varepsilon_\infty=1.8$ and $\varepsilon_{\mathrm s}=8$ but differ in the
+    dipole density $\bar\mu/v$, which is the saturated orientational polarization. The values double
+    from $0.03$ to $0.48$ D Å$^{-3}$. Real solvents lie near the low end (gas-phase dipole over molar
+    volume: methanol $0.025$, DMSO $0.033$, acetonitrile $0.045$, model water $0.062$); the larger
+    values are fictitious liquids that approach the linear limit.
+    (a) Pure-solvent constitutive law $P_{\mathrm{or}}=(\bar\mu/v)\,L(\beta\bar\mu E)$, on log axes.
+    (b) $\lambda$ versus $d/a$ for $+3\to+2$, $a=3.31$ Å, metal.
+    One legend serves both panels. Linear response is the limit $\bar\mu/v\to\infty$ at fixed
+    permittivities: the dipoles become smaller and more numerous, so aligning them takes an ever
+    stronger field.
     """)
     return
 
@@ -603,7 +678,7 @@ def capacity_solvent(capacity, eps_inf=1.8, eps_s=8.0):
 
 @app.function
 def compute_figure2():
-    capacities = (0.04, 0.06, 0.08, 0.10)
+    capacities = (0.03, 0.06, 0.12, 0.24, 0.48)  # doubling, D/Angstrom^3
     liquids = [capacity_solvent(c) for c in capacities]
     eps_inf, eps_s = 1.8, 8.0
 
@@ -616,7 +691,8 @@ def compute_figure2():
     linear_polarization = EPS0 * (eps_s - eps_inf) * E * 1e10 / DEBYE_PER_A3
 
     # (b) Reorganization versus electrode distance.
-    distances = np.linspace(3.6, 30.0, 67)
+    d_over_a = np.linspace(1.1, 9.0, 80)
+    distances = d_over_a * RADIUS
     lam = [
         np.array([reorganization([s], [1.0], 3, 2, distance=d)["total"] for d in distances])
         for s in mo.status.progress_bar(liquids, title="Fig. 2(b)")
@@ -626,41 +702,41 @@ def compute_figure2():
     )
     parameters = [(s.dipole_moment_D, s.molecular_volume_A3, s.polarizability_A3) for s in liquids]
     return dict(capacities=capacities, parameters=parameters, E=E, P=polarization,
-                P_linear=linear_polarization, distances=distances, lam=lam, linear=linear)
+                P_linear=linear_polarization, d_over_a=d_over_a, lam=lam, linear=linear)
 
 
 @app.function
 def plot_figure2(data):
-    fig, (ax_a, ax_b) = new_figure(2.3, [(0.55, 0.42, 2.7, 1.7), (4.0, 0.42, 2.55, 1.7)])
+    b, h = PANEL_BOTTOM, PANEL_HEIGHT
+    fig, (ax_a, ax_b) = new_figure(FIG_HEIGHT, [(0.55, b, 2.7, h), (4.05, b, 2.85, h)])
     caps = data["capacities"]
 
-    ax_a.plot(data["E"], data["P_linear"], **LINEAR)
-    for c, color, P in zip(caps, CAPACITY_BLUES, data["P"]):
-        ax_a.plot(data["E"], P, color=color)
-        label(ax_a, 9.0, c + 0.0035, f"{c:.2f}", color, ha="right", va="bottom")
-    label(ax_a, 0.36, 0.103, r"$\bar\mu/v\to\infty$ (linear)", "black", ha="right", va="center")
-    label(ax_a, 9.0, 0.1155, r"$\bar\mu/v$", "0.3", ha="right", va="center")
-    ax_a.set_xscale("log")
-    ax_a.set(xlim=(1e-3, 10), ylim=(0, 0.124))
+    # (a) On log axes the linear limit is a straight line, each liquid leaves it
+    # near beta*mu*E ~ 1, and the doubling capacities are evenly spaced plateaus.
+    # The linear limit is drawn on top so the converging liquids do not hide it.
+    linear_line = ax_a.plot(data["E"], data["P_linear"], zorder=3, **LINEAR)[0]
+    lines = [ax_a.plot(data["E"], P, color=color)[0] for color, P in zip(CAPACITY_BLUES, data["P"])]
+    # One legend for both panels (the colors are the same liquids), ordered as the curves.
+    ax_a.legend(
+        [linear_line, *lines[::-1]],
+        [r"$\infty$ (linear)", *[f"{c:.2f}" for c in caps[::-1]]],
+        title=r"$\bar\mu/v$ [D Å$^{-3}$]", loc="upper left", alignment="left", handlelength=2.2,
+        borderaxespad=0.6, labelspacing=0.25, title_fontsize=7.5,
+    )
+    ax_a.set(xscale="log", yscale="log", xlim=(1e-3, 10), ylim=(1e-4, 3))
     ax_a.set_xlabel(r"$E$ [V/Å]")
     ax_a.set_ylabel(r"$P_{\mathrm{or}}$ [D Å$^{-3}$]")
 
-    d = data["distances"]
-    ax_b.plot(d, data["linear"], **LINEAR)
-    label(ax_b, 15.5, np.interp(15.5, d, data["linear"]) + 0.35, "linear response", "black",
-          ha="center", va="bottom")
-    # Direct labels beyond the right edge; nudge the two closest apart.
-    nudge = {0.10: 0.3, 0.08: -0.25}
-    for c, color, lam in zip(caps, CAPACITY_BLUES, data["lam"]):
-        ax_b.plot(d, lam, color=color)
-        label(ax_b, 30.6, lam[-1] + nudge.get(c, 0.0), f"{c:.2f}", color, clip_on=False)
-    label(ax_b, 30.6, data["linear"][-1] + 0.9, r"$\bar\mu/v$", "0.3", clip_on=False)
-    ax_b.set(xlim=(3, 30), ylim=(4.5, 22))
-    ax_b.set_xlabel(r"$d$ [Å]")
+    x = data["d_over_a"]
+    ax_b.plot(x, data["linear"], zorder=3, **LINEAR)
+    for color, lam in zip(CAPACITY_BLUES, data["lam"]):
+        ax_b.plot(x, lam, color=color)
+    ax_b.set(xlim=(1, 9), ylim=(3, 22), yticks=[5, 10, 15, 20])
+    ax_b.set_xlabel(r"$d/a$")
     ax_b.set_ylabel(r"$\lambda$ [kcal/mol]")
 
-    panel_label(ax_a, "a", x=-0.19)
-    panel_label(ax_b, "b", x=-0.19)
+    panel_label(ax_a, "a", inset=0.52)
+    panel_label(ax_b, "b", inset=0.52)
     return fig
 
 
@@ -687,10 +763,13 @@ def _():
     Model water, $+3\to+2$, $a=3.31$ Å.
     (a) Sequential comparison: bulk linear response, bulk DSCFT, a no-image wall ($\kappa_{\rm im}=0$),
     and the metal ($\kappa_{\rm im}=-1$). The shaded gaps are successive comparisons, not additive mechanisms.
-    (b) Local reorganization cost density $w_\lambda/v=f^{\mathrm{P|R}}-f^{\mathrm P}$. With a prescribed
-    $\mathbf D$ it depends on position only through $|\mathbf D_{\mathrm R}|$, so one curve serves every geometry.
-    (c) Energy-weighted distribution of $|\mathbf D_{\mathrm R}|$: contribution to $\lambda$ per decade of
-    $|\mathbf D_{\mathrm R}|$. Each curve integrates over $\log_{10}|\mathbf D_{\mathrm R}|$ to its own $\lambda$.
+    (b), (c) Local reorganization free energy per solvent molecule,
+    $w_\lambda=v\,[f^{\mathrm{P|R}}-f^{\mathrm P}]$, at $d=2a$ next to the wall and the metal, with field
+    lines of the transferred charge (and its image). Inside the dashed contour each molecule
+    contributes more than $0.01\,k_{\mathrm B}T$; the image pulls this region in and removes most of the
+    weak tail beyond it. The checks cell also splits $\lambda$ at the $|\mathbf D_{\mathrm R}|$ where the
+    local response falls 10% below linear response (with a prescribed $\mathbf D$, $w_\lambda$ depends on
+    position only through $|\mathbf D_{\mathrm R}|$).
     """)
     return
 
@@ -711,15 +790,15 @@ def compute_figure3():
     bulk = bulk_reorganization(water, [1.0], 3, 2)
     bulk_linear = bulk_linear_lambda(1, eps_inf, eps_s)
 
-    # (b), (c) Local densities on a fine grid at d/a = 2.
+    # (b), (c) Local reorganization on a fine grid at d/a = 2.
     local = {}
     for name, kappa in (("wall", WALL), ("metal", METAL)):
         kw = dict(distance=2 * RADIUS, kappa=kappa, grid=FINE_GRID)
         state_pr = frozen(water, [1.0], 3, 2, **kw)
         state_p = equilibrium(water, [1.0], 2, **kw)
         density, contributions = local_reorganization(state_pr, state_p)
-        local[name] = dict(D=displacement(state_pr), density=density, contributions=contributions,
-                           lam=float(contributions.sum()))
+        local[name] = dict(z=state_pr.grid["z"], x=state_pr.grid["x"], D=displacement(state_pr),
+                           density=density, contributions=contributions, lam=float(contributions.sum()))
 
     # The density is one function of |D_R|; read it off the metal-grid points.
     D, w = local["metal"]["D"].ravel(), local["metal"]["density"].ravel()
@@ -729,86 +808,156 @@ def compute_figure3():
     density_curve = np.interp(np.log(D_curve), np.log(D_sorted), w[ok][index])
     linear_curve = linear_density(D_curve, ratio, eps_inf, eps_s)
 
-    # Per-decade distributions. Wall and metal: histogram of node contributions.
-    width = 0.02
-    edges = np.arange(np.floor(np.log10(D_sorted[0])), np.log10(D_sorted[-1]) + width, width)
-    centers = 0.5 * (edges[1:] + edges[:-1])
-    per_decade = {}
+    # Onset of nonlinearity: the |D_R| above which the local density is more
+    # than 10% below linear response. In bulk this is a sphere of radius r_onset.
+    D_onset = float(D_curve[np.argmax(density_curve < 0.9 * linear_curve)])
+    r_onset = float(np.sqrt(3 * D_UNIT / D_onset))  # Angstrom, +3 ion
+
+    # Split each lambda into the solvent inside (|D_R| > D_onset) and outside the contour.
+    split = {}
     for name in ("wall", "metal"):
-        values = local[name]
-        keep = values["D"] > 0
-        hist, _ = np.histogram(np.log10(values["D"][keep]), edges, weights=values["contributions"][keep])
-        per_decade[name] = hist / width
-    # Bulk: density times the volume per decade, dV/dlog10|D| = 2 pi ln(10) r^3.
-    D_bulk_surface = 3 * D_UNIT / RADIUS**2
-    D_bins = 10**centers
-    r = np.sqrt(3 * D_UNIT / D_bins)
-    bulk_density = np.interp(np.log(D_bins), np.log(D_curve), density_curve)
-    per_decade["bulk"] = np.where(D_bins <= D_bulk_surface, bulk_density * 2 * np.pi * np.log(10) * r**3, 0.0)
+        v = local[name]
+        inside = float(v["contributions"][v["D"] > D_onset].sum())
+        split[name] = (inside, v["lam"] - inside)
+    # Bulk: integrate the density over the shell where |D_R| > D, dV = 2 pi r^3 dln|D_R|.
+    def bulk_inside(D_min):
+        D_shell = np.geomspace(D_min, 3 * D_UNIT / RADIUS**2, 2000)
+        r_shell = np.sqrt(3 * D_UNIT / D_shell)
+        w_shell = np.interp(np.log(D_shell), np.log(D_curve), density_curve)
+        return float(trapezoid(w_shell * 2 * np.pi * r_shell**3, np.log(D_shell)))
+
+    split["bulk"] = (bulk_inside(D_onset), bulk - bulk_inside(D_onset))
+
+    # w_lambda per molecule in k_BT. Split lambda at the contour w_lambda = W_CONTOUR,
+    # drawn in the maps, and record how far that contour reaches.
+    v_water = water[0].molecular_volume_A3
+    w_curve = density_curve * v_water * KCAL_BETA
+    D_contour = float(D_curve[np.argmax(w_curve > W_CONTOUR)])
+    contour = {"bulk": (bulk_inside(D_contour), bulk - bulk_inside(D_contour),
+                        float(np.sqrt(3 * D_UNIT / D_contour)) / RADIUS)}
+    maps = {}
+    for name, values in local.items():
+        w_kT = values["density"] * v_water * KCAL_BETA
+        w_kT[-1] = w_kT[-2]  # the outward axis row, where the volume element vanishes
+        strong = w_kT > W_CONTOUR
+        inside = float(values["contributions"][strong].sum())
+        reach = float(values["x"][strong].max()) / RADIUS  # sideways extent, units of a
+        contour[name] = (inside, values["lam"] - inside, reach)
+        # Every other node is plenty for plotting.
+        maps[name] = {k: values[k][::2, ::2] for k in ("z", "x")}
+        maps[name]["w_kT"] = w_kT[::2, ::2]
 
     return dict(eps=(eps_inf, eps_s), d_over_a=d_over_a, lam=lam, bulk=bulk, bulk_linear=bulk_linear,
                 D_curve=D_curve, density_curve=density_curve, linear_curve=linear_curve,
-                log_D=centers, per_decade=per_decade,
-                local_lam={k: v["lam"] for k, v in local.items()})
+                D_onset=D_onset, r_onset=r_onset, split=split, contour=contour, maps=maps,
+                v=v_water, local_lam={k: v["lam"] for k, v in local.items()})
+
+
+@app.function
+def field_lines(ax, d, kappa, extent, color="0.3", linewidth=0.35, angles=range(15, 180, 15)):
+    """Field lines of a charge at z = d and its image kappa*q at z = -d (units of a).
+
+    In the meridian plane, the field lines of charges on the z axis are
+    contours of the flux function cos(theta_1) + kappa cos(theta_2), where
+    theta_i is measured from the +z axis at charge i. The line that leaves the
+    charge at angle theta_0 has the level cos(theta_0) + kappa. The axis
+    itself is drawn as a straight line.
+    """
+    z0, z1, x0, x1 = extent
+    Z, X = np.meshgrid(np.linspace(z0, z1, 800), np.linspace(x0, x1, 800))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        psi = (Z - d) / np.hypot(Z - d, X) + kappa * (Z + d) / np.hypot(Z + d, X)
+    levels = np.sort(np.cos(np.deg2rad(list(angles))) + kappa)
+    ax.contour(Z, X, psi, levels=levels, colors=color, linewidths=linewidth, linestyles="solid")
+    for segment in ([z0, d - 1], [d + 1, z1]):
+        ax.plot(segment, [0, 0], color=color, linewidth=linewidth)
+
+
+@app.function
+def plot_reorganization_map(ax, m, kappa, norm, extent):
+    """One panel of Fig. 3: w_lambda map, field lines, and the W_CONTOUR contour."""
+    d = 2.0  # ion center at d = 2a
+    z, x = m["z"] / RADIUS, m["x"] / RADIUS
+    for sign in (1, -1):
+        mesh = ax.pcolormesh(z, sign * x, m["w_kT"], shading="gouraud", cmap=W_LAMBDA_CMAP,
+                             norm=norm, rasterized=True)
+        ax.contour(z, sign * x, m["w_kT"], levels=[W_CONTOUR], colors="black", linewidths=0.9,
+                   linestyles=[(0, (3, 2))])
+    field_lines(ax, d, kappa, (0, extent[1], extent[2], extent[3]))
+    electrode(ax, "metal" if kappa else "wall", extent[2:])
+    ax.add_patch(Circle((d, 0), 1, facecolor="white", edgecolor="black", lw=0.6, zorder=3))
+    ax.text(d, 0, r"$\Delta q$", ha="center", va="center", fontsize=8, zorder=4)
+    ax.text(0.95, 0.96, rf"$\kappa_{{\mathrm{{im}}}}={kappa:g}$", transform=ax.transAxes, ha="right",
+            va="top", fontsize=7.5, zorder=5,
+            bbox=dict(facecolor="white", edgecolor="none", alpha=0.85, pad=1.2))
+    ax.set(xlim=extent[:2], ylim=extent[2:], aspect="equal")
+    ax.set_xticks([0, 2, 4, 6])
+    ax.set_yticks([-4, -2, 0, 2, 4])
+    ax.set_xlabel(r"$z/a$")
+    ax.set_ylabel(r"$x/a$")
+    return mesh
 
 
 @app.function
 def plot_figure3(data):
-    fig, (ax_a, ax_b, ax_c) = three_panels(lefts=(0.5, 2.92, 5.24), width=1.66)
-    green = CHARGE_COLORS[3]
+    # Maps keep a = 1 aspect; equal gaps between all three panels.
+    extent = (-ELECTRODE_WIDTH, 7.0, -4.6, 4.6)
+    h, b, gap = PANEL_HEIGHT, PANEL_BOTTOM, 0.62
+    w_map = h * (extent[1] - extent[0]) / (extent[3] - extent[2])
+    left_b = 0.52 + 1.7 + gap
+    left_c = left_b + w_map + gap
+    fig, (ax_a, ax_b, ax_c) = new_figure(
+        FIG_HEIGHT, [(0.52, b, 1.7, h), (left_b, b, w_map, h), (left_c, b, w_map, h)]
+    )
+    cax = fig.add_axes([(left_c + w_map + 0.08) / FIG_WIDTH, b / FIG_HEIGHT, 0.07 / FIG_WIDTH,
+                        h / FIG_HEIGHT])
     styles = {
-        "bulk": dict(color=green, linestyle=(0, (1, 1.6)), linewidth=1.5),
-        "wall": dict(color=green, linestyle=(0, (5, 1.5, 1, 1.5)), linewidth=1.3),
-        "metal": dict(color=green, linestyle="-", linewidth=1.5),
+        "bulk": dict(color="black", linestyle=(0, (1, 1.6)), linewidth=1.5),
+        "wall": dict(color="black", linestyle=(0, (5, 1.5, 1, 1.5)), linewidth=1.3),
+        "metal": dict(color="black", linestyle="-", linewidth=1.5),
     }
 
-    # (a) Sequential comparison.
+    # (a) Sequential comparison. Gray gaps for saturation and the wall; the
+    # image gap is tinted like the maps, which show where it comes from.
     x = data["d_over_a"]
     bulk_lin, bulk, wall, metal = data["bulk_linear"], data["bulk"], data["lam"]["wall"], data["lam"]["metal"]
     shade = dict(lw=0, zorder=0)
     ax_a.fill_between(x, bulk, bulk_lin, color="0.93", **shade)
-    ax_a.fill_between(x, wall, bulk, color="#DDEFE8", **shade)
-    ax_a.fill_between(x, metal, wall, color="#BFE3D5", **shade)
+    ax_a.fill_between(x, wall, bulk, color="0.85", **shade)
+    ax_a.fill_between(x, metal, wall, color=IMAGE_TINT, **shade)
     ax_a.axhline(bulk_lin, label="linear, bulk", **LINEAR)
     ax_a.axhline(bulk, label="DSCFT, bulk", **styles["bulk"])
     ax_a.plot(x, wall, label=r"wall, $\kappa_{\mathrm{im}}=0$", **styles["wall"])
     ax_a.plot(x, metal, label=r"metal, $\kappa_{\mathrm{im}}=-1$", **styles["metal"])
     ax_a.axvline(2, color="0.45", lw=0.6, ls=(0, (1, 1.5)), zorder=1)
-    label(ax_a, 2.08, 9.1, r"$d/a=2$", "0.35", va="bottom")
-    # Name each shaded gap where it is widest.
-    xg = 2.9
-    wall_g, metal_g = np.interp(xg, x, wall), np.interp(xg, x, metal)
-    gap = dict(fontsize=7, ha="center", style="italic")
-    label(ax_a, xg, (bulk + bulk_lin) / 2, "saturation", "0.35", **gap)
-    label(ax_a, xg, (bulk + wall_g) / 2, "exclusion", "0.35", **gap)
-    label(ax_a, xg, (wall_g + metal_g) / 2, "image", "0.35", **gap)
-    ax_a.legend(loc="lower right", handlelength=2.4, labelcolor=["black", green, green, green],
-                borderaxespad=0.3, labelspacing=0.3)
-    ax_a.set(xlim=(1.1, 6), ylim=(9, 29.5))
+    curve_label(ax_a, 2, 5.6, r"$d/a=2$", "0.35", side="left", va="bottom", rotation=90, fontsize=7)
+    ax_a.legend(loc="lower right", handlelength=2.4, borderaxespad=0.6, labelspacing=0.4,
+                handletextpad=0.6)
+    ax_a.set(xlim=(1.1, 6), ylim=(5, 29.5))
     ax_a.set_xlabel(r"$d/a$")
     ax_a.set_ylabel(r"$\lambda$ [kcal/mol]")
+    # Name each gap just right of d/a = 2, along its midline: the wall and image
+    # gaps narrow and rise, so their labels follow them (angle in display space).
+    flat = np.ones_like(x)
+    for text, upper, lower in (("saturation", bulk_lin * flat, bulk * flat),
+                               ("wall", bulk * flat, wall), ("image", wall, metal)):
+        mid = (upper + lower) / 2
+        x0, x1 = 2.0, 2.6
+        p0, p1 = ax_a.transData.transform([(x0, np.interp(x0, x, mid)), (x1, np.interp(x1, x, mid))])
+        angle = np.degrees(np.arctan2(p1[1] - p0[1], p1[0] - p0[0]))
+        ax_a.annotate(text, (x0, np.interp(x0, x, mid)), xytext=(4, 0), textcoords="offset points",
+                      rotation=angle, rotation_mode="anchor", ha="left", va="center", fontsize=7,
+                      color="0.3")
 
-    # (b) Local cost density versus reactant displacement.
-    D = data["D_curve"]
-    ax_b.plot(D, data["density_curve"], color=green, lw=1.5, label="DSCFT")
-    ax_b.plot(D, data["linear_curve"], label="linear response", **LINEAR)
-    peak = np.max(data["density_curve"])
-    ax_b.legend(loc="upper left", handlelength=2.4, labelcolor=[green, "black"], borderaxespad=0.4)
-    ax_b.set_xscale("log")
-    ax_b.set(xlim=(1e-4, 0.5), ylim=(0, 1.25 * peak))
-    ax_b.set_xlabel(r"$|\mathbf{D}_{\mathrm{R}}|$ [C/m$^2$]")
-    ax_b.set_ylabel(r"$w_\lambda/v$ [kcal mol$^{-1}$ Å$^{-3}$]")
-
-    # (c) Contributions to lambda per decade of |D_R|.
-    x = 10 ** data["log_D"]
-    for name, text in (("bulk", "bulk"), ("wall", r"wall, $\kappa_{\mathrm{im}}=0$"),
-                       ("metal", r"metal, $\kappa_{\mathrm{im}}=-1$")):
-        ax_c.plot(x, data["per_decade"][name], label=text, **styles[name])
-    ax_c.legend(loc="upper left", handlelength=2.4, labelcolor=green, borderaxespad=0.4)
-    ax_c.set_xscale("log")
-    ax_c.set(xlim=(1e-4, 0.5), ylim=(0, 25))
-    ax_c.set_xlabel(r"$|\mathbf{D}_{\mathrm{R}}|$ [C/m$^2$]")
-    ax_c.set_ylabel(r"$\mathrm{d}\lambda/\mathrm{d}\log_{10}|\mathbf{D}_{\mathrm{R}}|$ [kcal/mol]")
+    # (b), (c) Local reorganization per molecule next to the wall and the metal.
+    norm = LogNorm(vmin=1e-3, vmax=1.0)
+    for ax, name, kappa in ((ax_b, "wall", WALL), (ax_c, "metal", METAL)):
+        mesh = plot_reorganization_map(ax, data["maps"][name], kappa, norm, extent)
+    bar = fig.colorbar(mesh, cax=cax)
+    bar.ax.tick_params(direction="out", length=2, width=0.5, labelsize=7, right=True, which="both")
+    bar.ax.tick_params(which="minor", length=1.2)
+    bar.outline.set_linewidth(0.5)
+    bar.set_label(r"$w_\lambda$ [$k_{\mathrm{B}}T$]", labelpad=2)
 
     for ax, letter in zip((ax_a, ax_b, ax_c), "abc"):
         panel_label(ax, letter)
@@ -838,7 +987,8 @@ def _():
     $\bar\mu_{\rm A}=\bar\mu_{\rm B}=0$, $v_{\rm A}=v_{\rm B}=70$ Å$^3$, $\alpha_{\rm B}=4$ Å$^3$;
     $+3\to+2$, $a=3.31$ Å, $d=5$ Å, metal.
     (a) $\lambda$ for five polarizability contrasts. (b) Cavity-surface A fraction in the R and P
-    equilibria at $\alpha_{\rm A}/\alpha_{\rm B}=1.1$. (c) Signed components at the same contrast,
+    equilibria at $\alpha_{\rm A}/\alpha_{\rm B}=1.1$; the shaded mismatch is the composition change
+    the solvent must make on reduction. (c) Signed components at the same contrast,
     with endpoint guides whose prefactors come from the pure-solvent fields alone.
     """)
     return
@@ -898,7 +1048,7 @@ def compute_figure4():
 
 @app.function
 def plot_figure4(data):
-    fig, (ax_a, ax_b, ax_c) = three_panels(lefts=(0.52, 2.9, 5.24), width=1.68)
+    fig, (ax_a, ax_b, ax_c) = three_panels()
     phi = data["phi"]
     fine = np.linspace(0, 1, 401)
 
@@ -907,7 +1057,7 @@ def plot_figure4(data):
         from scipy.interpolate import PchipInterpolator
         return PchipInterpolator(phi, values)(fine)
 
-    # (a) Total reorganization for five contrasts.
+    # (a) Total reorganization for five contrasts; each label just above-right of its peak.
     ax_a.axhline(0, **BASELINE)
     for ratio, color in zip(data["ratios"], ["#B3B3B3", *CONTRAST_GREENS]):
         style = dict(color=color, ls=(0, (4, 2)), lw=1.2) if ratio == 1.0 else dict(color=color)
@@ -915,48 +1065,66 @@ def plot_figure4(data):
     for ratio, color in zip(data["ratios"][1:], CONTRAST_GREENS):
         values = smooth(data["lam"][ratio])
         i = np.argmax(values)
-        label(ax_a, fine[i] + 0.03, values[i] + 0.012, f"{ratio:.2f}", color, ha="left", va="bottom")
-    label(ax_a, 0.03, -0.022, r"$1.00$, homogeneous linear", "0.5", ha="left", va="top")
-    label(ax_a, 0.98, 0.665, r"$\alpha_{\mathrm{A}}/\alpha_{\mathrm{B}}$", "0.3", ha="right", va="top")
-    ax_a.set(xlim=(0, 1), ylim=(-0.08, 0.7))
+        # Above each peak; the two sharpest peaks take the label up-right, clear of the axis
+        # and of the next curve's rising edge.
+        side = "above right" if ratio >= 1.15 else "above"
+        curve_label(ax_a, fine[i], values[i], f"{ratio:.2f}", color, side=side)
+    curve_label(ax_a, 0.05, 0.0, r"$1.00$, homogeneous linear", "0.5", side="below", ha="left")
+    label(ax_a, 0.96, 0.725, r"$\alpha_{\mathrm{A}}/\alpha_{\mathrm{B}}$", "0.3", ha="right", va="top")
+    ax_a.set(xlim=(0, 1), ylim=(-0.15, 0.77))
     ax_a.set_xlabel(r"$\varphi_{\mathrm{A}}^{\infty}$")
     ax_a.set_ylabel(r"$\lambda$ [kcal/mol]")
 
-    # (b) Preferential solvation at the cavity surface.
+    # (b) Preferential solvation at the cavity surface; the shading is the mismatch.
+    surface_R, surface_P = smooth(data["surface_R"]), smooth(data["surface_P"])
+    ax_b.fill_between(fine, surface_P, surface_R, color="0.9", lw=0, zorder=0)
     ax_b.plot([0, 1], [0, 1], color="0.6", lw=0.8, ls=(0, (1, 1.5)))
-    ax_b.plot(fine, smooth(data["surface_R"]), color=CHARGE_COLORS[3])
-    ax_b.plot(fine, smooth(data["surface_P"]), color=CHARGE_COLORS[2])
-    label(ax_b, 0.2, 0.75, r"$+3$", CHARGE_COLORS[3])
-    label(ax_b, 0.33, 0.6, r"$+2$", CHARGE_COLORS[2])
-    label(ax_b, 0.6, 0.53, "bulk", "0.5", rotation=45, rotation_mode="anchor", va="bottom")
+    ax_b.plot(fine, surface_R, color=CHARGE_COLORS[3])
+    ax_b.plot(fine, surface_P, color=CHARGE_COLORS[2])
+    # Rising curves: +3 up-left of its curve, +2 down-right, both facing open space.
+    curve_label(ax_b, *on_curve(0.2, fine, surface_R), r"$+3$", CHARGE_COLORS[3], side="above left")
+    curve_label(ax_b, *on_curve(0.45, fine, surface_P), r"$+2$", CHARGE_COLORS[2], side="below right")
     ax_b.set(xlim=(0, 1), ylim=(0, 1), aspect="auto")
+    # "bulk" runs along the diagonal, just below it (angle measured on screen).
+    p0, p1 = ax_b.transData.transform([(0, 0), (1, 1)])
+    angle = np.degrees(np.arctan2(p1[1] - p0[1], p1[0] - p0[0]))
+    ax_b.annotate("bulk", (0.78, 0.78), xytext=(2.1, -2.1), textcoords="offset points", rotation=angle,
+                  rotation_mode="anchor", ha="center", va="top", fontsize=LABEL_SIZE, color="0.5")
     ax_b.set_xlabel(r"$\varphi_{\mathrm{A}}^{\infty}$")
     ax_b.set_ylabel(r"$\langle\varphi_{\mathrm{A}}\rangle_{\mathrm{surface}}$")
 
-    # (c) Signed contributions and endpoint guides.
-    dec = data["decomposition"]
+    # (c) Signed contributions and endpoint guides (lambda_t = lambda_or = 0 here).
+    dec = {k: smooth(v) for k, v in data["decomposition"].items()}
     ax_c.axhline(0, **BASELINE)
     for name in ("mixing", "polarization", "field"):
-        ax_c.plot(fine, smooth(dec[name]), color=COMPONENT_COLORS[name], ls=COMPONENT_DASH,
+        ax_c.plot(fine, dec[name], color=COMPONENT_COLORS[name], ls=COMPONENT_DASH,
                   lw=COMPONENT_WIDTH)
-    ax_c.plot(fine, smooth(dec["total"]), color="black", lw=TOTAL_WIDTH)
+    ax_c.plot(fine, dec["total"], color="black", lw=TOTAL_WIDTH)
     C0, C1 = data["guides"]["C0"], data["guides"]["C1"]
-    near0 = np.linspace(0, 0.03, 30)
+    near0 = np.linspace(0, 0.042, 30)
     near1 = np.linspace(0.6, 1, 50)
     mix = COMPONENT_COLORS["mixing"]
     guide = dict(color=mix, lw=0.9, ls=(0, (1, 1.2)))
     ax_c.plot(near0, C0 * near0, **guide)
     ax_c.plot(near1, C1 * np.log(1 / near1), **guide)
-    label(ax_c, 0.015, 0.64, r"$\propto\varphi_{\mathrm{A}}^{\infty}$", mix)
-    label(ax_c, 0.99, 0.62, r"$\propto\ln(1/\varphi_{\mathrm{A}}^{\infty})$", mix, ha="right")
-    label(ax_c, 0.38, 0.6, COMPONENT_LABELS["mixing"], mix, va="bottom")
-    label(ax_c, 0.62, 0.17, COMPONENT_LABELS["total"], "black", va="bottom")
-    label(ax_c, 0.35, 0.025, COMPONENT_LABELS["polarization"], COMPONENT_COLORS["polarization"], va="top")
-    label(ax_c, 0.2, -0.43, COMPONENT_LABELS["field"], COMPONENT_COLORS["field"], va="top", ha="center")
-    label(ax_c, 0.97, -0.5, r"$\lambda_{\mathrm{t}}=\lambda_{\mathrm{or}}=0$", "0.35", ha="right")
-    ax_c.set(xlim=(0, 1), ylim=(-0.56, 0.8))
+    # Each guide label sits at the open end of its guide.
+    curve_label(ax_c, near0[-1], C0 * near0[-1], r"$\propto\varphi_{\mathrm{A}}^{\infty}$", mix,
+                side="above right")
+    curve_label(ax_c, near1[0], C1 * np.log(1 / near1[0]), r"$\propto\ln(1/\varphi_{\mathrm{A}}^{\infty})$",
+                mix, side="above right")
+    curve_label(ax_c, *on_curve(0.4, fine, dec["mixing"]), COMPONENT_LABELS["mixing"], mix,
+                side="above right")
+    curve_label(ax_c, *on_curve(0.45, fine, dec["total"]), COMPONENT_LABELS["total"], "black",
+                side="above right")
+    # lambda_p hugs the zero line; its label sits just below it, on a white box over the line.
+    curve_label(ax_c, *on_curve(0.6, fine, dec["polarization"]), COMPONENT_LABELS["polarization"],
+                COMPONENT_COLORS["polarization"], side="below",
+                bbox=dict(facecolor="white", edgecolor="none", pad=0.25))
+    curve_label(ax_c, *on_curve(0.2, fine, dec["field"]), COMPONENT_LABELS["field"],
+                COMPONENT_COLORS["field"], side="below")
+    ax_c.set(xlim=(0, 1), ylim=(-0.62, 0.84))
     ax_c.set_xlabel(r"$\varphi_{\mathrm{A}}^{\infty}$")
-    ax_c.set_ylabel(r"contribution [kcal/mol]")
+    ax_c.set_ylabel(r"$\lambda$ [kcal/mol]")
 
     for ax, letter in zip((ax_a, ax_b, ax_c), "abc"):
         panel_label(ax, letter)
@@ -981,14 +1149,17 @@ def _(figure4, style):
 @app.cell(hide_code=True)
 def _():
     mo.md(r"""
-    ## Figure 5. Water–methanol: preferential hydration and comparison with MD
+    ## Figure 5. Water–methanol: comparison with MD and the composition of $\lambda$
 
     Fe$^{3+}$/Fe$^{2+}$ with $a=3.31$ Å, $d=5$ Å, metal. Methanol has $\bar\mu=1.70$ D,
     $v=67.3$ Å$^3$, and $\alpha=3.29$ Å$^3$.
-    (a) $f(\varphi_w)=[\lambda(\varphi_w)-\lambda(0)]/[\lambda(1)-\lambda(0)]$ for the DSCFT symmetric
+    (a) Placeholder for MD snapshots (simulation cell, Fe$^{3+}$ solvation shell). Save an image as
+    `paper_figures/data/md_snapshot.png` and it is drawn here instead.
+    (b) $f(\varphi_w)=[\lambda(\varphi_w)-\lambda(0)]/[\lambda(1)-\lambda(0)]$ for the DSCFT symmetric
     directional mean, the homogeneous BLDC interpolation, and MD.
-    (b) Cavity-surface water fraction around Fe$^{3+}$ and Fe$^{2+}$.
-    (c) Signed components of $\lambda$ for Fe$^{3+}\to$Fe$^{2+}$.
+    (c) Signed components of $\lambda$ for Fe$^{3+}\to$Fe$^{2+}$, from pure methanol. Below
+    $\varphi_w\approx0.01$ the components change over many decades of $\varphi_w$, which a linear
+    axis shows as a nearly vertical rise at the left edge.
     """)
     return
 
@@ -1025,6 +1196,7 @@ def read_md():
 @app.function
 def compute_figure5():
     pair = [solvent(**WATER), solvent(**METHANOL)]
+    # Quarter-decade steps below 1% water, where the reactant shell hydrates.
     phi = np.unique(np.r_[0.0, np.geomspace(1e-9, 1e-2, 29), np.linspace(0.02, 1.0, 50)])
     reduction, oxidation, surface3, surface2 = [], [], [], []
     for x in mo.status.progress_bar(phi, title="Fig. 5"):
@@ -1044,91 +1216,58 @@ def compute_figure5():
 
 
 @app.function
-def broken_log_axes(fig, box, height, split=0.2, gap=0.06):
-    """A narrow linear axis for phi_w = 0 beside a logarithmic axis, sharing y."""
-    left, bottom, width, h = box
-    ax0 = fig.add_axes([left / FIG_WIDTH, bottom / height, split / FIG_WIDTH, h / height])
-    ax1 = fig.add_axes([(left + split + gap) / FIG_WIDTH, bottom / height,
-                        (width - split - gap) / FIG_WIDTH, h / height], sharey=ax0)
-    ax0.set_xlim(-1, 1)
-    ax0.set_xticks([0])
-    ax0.set_xticklabels(["0"])
-    ax0.spines["right"].set_visible(False)
-    ax0.tick_params(right=False, top=False, which="both")
-    ax0.xaxis.set_minor_locator(mpl.ticker.NullLocator())
-    ax1.spines["left"].set_visible(False)
-    ax1.tick_params(left=False, labelleft=False, which="both")
-    ax1.set_xscale("log")
-    # Diagonal break marks.
-    mark = dict(color="black", lw=0.6, clip_on=False)
-    for ax, x in ((ax0, 1), (ax1, 0)):
-        for y in (0, 1):
-            ax.plot([x - 0.04 * (0.4 if ax is ax1 else 1.6), x + 0.04 * (0.4 if ax is ax1 else 1.6)],
-                    [y - 0.025, y + 0.025], transform=ax.transAxes, **mark)
-    return ax0, ax1
-
-
-@app.function
 def plot_figure5(data):
-    height = 2.25
-    fig, (ax_a,) = new_figure(height, [(0.5, 0.42, 1.7, 1.62)])
-    ax_b0, ax_b = broken_log_axes(fig, (2.9, 0.42, 1.68, 1.62), height)
-    ax_c0, ax_c = broken_log_axes(fig, (5.24, 0.42, 1.68, 1.62), height)
+    fig, (ax_a, ax_b, ax_c) = three_panels()
     phi = data["phi"]
-    log = phi > 0
 
-    # (a) Normalized composition dependence.
+    # (a) MD snapshots, or a placeholder until the image exists.
+    snapshot = DATA / "md_snapshot.png"
+    if snapshot.exists():
+        ax_a.imshow(plt.imread(snapshot))
+        ax_a.set_axis_off()
+    else:
+        ax_a.set(xticks=[], yticks=[])
+        for spine in ax_a.spines.values():
+            spine.set(color="0.6", linestyle=(0, (3, 2)))
+        ax_a.text(0.5, 0.5, "MD snapshots\n(placeholder)", transform=ax_a.transAxes, ha="center",
+                  va="center", color="0.45", fontsize=8)
+
+    # (b) Normalized composition dependence: DSCFT solid, BLDC (a linear model) dashed, MD points.
     md = data["md"]
     grid = np.linspace(0, 1, 501)
-    ax_a.plot(grid, bldc_shape(grid), **LINEAR)
-    ax_a.plot(phi, data["f_dscft"], color=CHARGE_COLORS[3], lw=1.5)
-    ax_a.errorbar(md["phi_w"], md["f"], yerr=md["f_se"], fmt="o", ms=3.2, mfc="white", mec="black",
+    ax_b.plot(grid, bldc_shape(grid), **LINEAR)
+    ax_b.plot(phi, data["f_dscft"], color="black", lw=1.5)
+    ax_b.errorbar(md["phi_w"], md["f"], yerr=md["f_se"], fmt="o", ms=3.2, mfc="white", mec="black",
                   mew=0.8, ecolor="black", elinewidth=0.7, capsize=1.5, zorder=5)
-    label(ax_a, 0.1, 1.04, "DSCFT", CHARGE_COLORS[3], va="bottom")
-    label(ax_a, 0.085, 0.69, "MD", "black", va="center")
-    label(ax_a, 0.5, 0.6, "BLDC", "black", va="center")
-    ax_a.set(xlim=(0, 1), ylim=(0, 1.13))
-    ax_a.set_xlabel(r"$\varphi_w$")
-    ax_a.set_ylabel(r"$f(\varphi_w)$")
+    curve_label(ax_b, *on_curve(0.3, phi, data["f_dscft"]), "DSCFT", side="above")
+    curve_label(ax_b, md["phi_w"][1], md["f"][1], "MD", side="right", gap=5)
+    curve_label(ax_b, *on_curve(0.45, grid, bldc_shape(grid)), "BLDC", side="below right")
+    ax_b.set(xlim=(0, 1), ylim=(0, 1.13))
+    ax_b.set_xlabel(r"$\varphi_w$")
+    ax_b.set_ylabel(r"$f(\varphi_w)$")
 
-    log_ticks = dict(xticks=[1e-7, 1e-4, 1e-1], xlim=(1e-9, 1))
-
-    # (b) Preferential hydration at the cavity surface (pure methanol at left).
-    ax_b0.plot([0], [data["surface3"][0]], "o", ms=3, color=CHARGE_COLORS[3], zorder=4, clip_on=False)
-    ax_b0.plot([0], [data["surface2"][0]], "s", ms=2.6, color=CHARGE_COLORS[2], zorder=5, clip_on=False)
-    ax_b.plot(phi[log], phi[log], color="0.6", lw=0.8, ls=(0, (1, 1.5)))
-    ax_b.plot(phi[log], data["surface3"][log], color=CHARGE_COLORS[3])
-    ax_b.plot(phi[log], data["surface2"][log], color=CHARGE_COLORS[2])
-    label(ax_b, 2e-8, 0.42, r"Fe$^{3+}$", CHARGE_COLORS[3], ha="right")
-    label(ax_b, 3e-5, 0.42, r"Fe$^{2+}$", CHARGE_COLORS[2], ha="left")
-    label(ax_b, 0.06, 0.12, "bulk", "0.5", ha="right")
-    ax_b.set(ylim=(-0.02, 1.02), **log_ticks)
-    ax_b0.set_ylabel(r"$\langle\varphi_w\rangle_{\mathrm{surface}}$")
-    ax_b.set_xlabel(r"$\varphi_w$", labelpad=2.5)
-
-    # (c) Signed contributions, Fe3+ -> Fe2+.
+    # (c) Signed contributions, Fe3+ -> Fe2+, from pure methanol. Below phi_w ~ 0.01
+    # the components change over many decades, which shows as a nearly vertical rise.
     red = data["reduction"]
-    for ax in (ax_c0, ax_c):
-        ax.axhline(0, **BASELINE)
+    ax_c.axhline(0, **BASELINE)
     for name in COMPONENTS:
-        kw = dict(color=COMPONENT_COLORS[name], ls=COMPONENT_DASH, lw=COMPONENT_WIDTH)
-        ax_c.plot(phi[log], red[name][log], **kw)
-        ax_c0.plot([0], [red[name][0]], "o", ms=2.8, color=COMPONENT_COLORS[name], zorder=4)
-    ax_c.plot(phi[log], red["total"][log], color="black", lw=TOTAL_WIDTH)
-    ax_c0.plot([0], [red["total"][0]], "o", ms=3.2, color="black", zorder=5)
+        ax_c.plot(phi, red[name], color=COMPONENT_COLORS[name], ls=COMPONENT_DASH, lw=COMPONENT_WIDTH)
+    ax_c.plot(phi, red["total"], color="black", lw=TOTAL_WIDTH)
     # Positive components labeled above their curves, negative ones below.
-    positions = {"orientational": (2e-9, 10.6, "bottom"), "total": (2e-9, 6.0, "bottom"),
-                 "mixing": (3e-5, 3.0, "center"), "translation": (4e-3, -0.9, "bottom"),
-                 "polarization": (1.5e-6, -3.15, "center"), "field": (3e-4, -7.5, "top")}
-    for name, (x, y, va) in positions.items():
-        label(ax_c, x, y, COMPONENT_LABELS[name], COMPONENT_COLORS[name], va=va)
-    ax_c.set(ylim=(-8.7, 14.5), **log_ticks)
-    ax_c0.set_ylabel("contribution [kcal/mol]")
-    ax_c.set_xlabel(r"$\varphi_w$", labelpad=2.5)
+    sides = {"total": (0.75, "above"), "orientational": (0.75, "below"), "mixing": (0.45, "above right"),
+             "translation": (0.4, "below"), "polarization": (0.32, "above left"),
+             "field": (0.1, "below right")}
+    for name, (x, side) in sides.items():
+        # lambda_p lies just under the zero line; its label sits on a white box over that line.
+        box = dict(facecolor="white", edgecolor="none", pad=0.25) if name == "polarization" else None
+        curve_label(ax_c, *on_curve(x, phi, red[name]), COMPONENT_LABELS[name], COMPONENT_COLORS[name],
+                    side=side, bbox=box)
+    ax_c.set(xlim=(-0.02, 1.02), ylim=(-7.5, 16), xticks=np.linspace(0, 1, 6), yticks=[-5, 0, 5, 10, 15])
+    ax_c.set_xlabel(r"$\varphi_w$")
+    ax_c.set_ylabel(r"$\lambda$ [kcal/mol]")
 
-    panel_label(ax_a, "a")
-    panel_label(ax_b0, "b", x=-1.98)
-    panel_label(ax_c0, "c", x=-1.98)
+    for ax, letter in zip((ax_a, ax_b, ax_c), "abc"):
+        panel_label(ax, letter)
     return fig
 
 
@@ -1166,10 +1305,25 @@ def _(figure1, figure2, figure3, figure4, figure5):
     # Grid convergence near contact (a = 4.8 A at d = 5 A) and for a mixture.
     contact = [reorganization(water, [1.0], 4, 3, radius=4.8, grid=n)["total"] for n in (GRID, 400)]
     mixture = [reorganization(pair, [1e-4, 1 - 1e-4], 3, 2, grid=n)["total"] for n in (MIXTURE_GRID, 300)]
-    # Histograms and the bulk distribution integrate to their lambdas.
-    width = figure3["log_D"][1] - figure3["log_D"][0]
-    sums = {k: float(np.sum(v) * width) for k, v in figure3["per_decade"].items()}
+    # Fig. 1(a): constitutive ratio on the cavity surface, relative to eps_s.
+    eps_inf_w, eps_s_w = figure1["eps"]
+    surface_ratio = figure1["map"]["eps_r"][:, 0] / eps_s_w
+    # Fig. 2: lambda at d = 5 A, the rise to d = 9a, and the approach to linear response.
+    caps = figure2["capacities"]
+    lam5 = [reorganization([capacity_solvent(c)], [1.0], 3, 2, distance=DISTANCE)["total"] for c in caps]
+    lam9 = [reorganization([capacity_solvent(c)], [1.0], 3, 2, distance=9 * RADIUS)["total"] for c in caps]
+    lin5, lin9 = (physics.linear_response_lambda(1, RADIUS, d, METAL, 1.8, 8.0) for d in (DISTANCE, 9 * RADIUS))
+    # Fig. 3: where the local response turns nonlinear, and what lies inside each contour.
+    split, contour = figure3["split"], figure3["contour"]
+    w_kT = figure3["density_curve"] * figure3["v"] * KCAL_BETA
+    D_contact = 3 * D_UNIT / RADIUS**2  # bulk cavity surface
+    D_metal_gap = 3 * D_UNIT * 2 / (2 * RADIUS) ** 2  # electrode surface on the axis, d = 2a, metal
     i2 = np.argmin(np.abs(figure3["d_over_a"] - 2))
+    # Fig. 5: components over the composition range of the MD simulations.
+    red5, phi5 = figure5["reduction"], figure5["phi"]
+
+    def at(x, name):
+        return float(np.interp(x, phi5, red5[name]))
     # Endpoint guides against the computed mixing curve.
     dec, phi = figure4["decomposition"], figure4["phi"]
     g = figure4["guides"]
@@ -1178,10 +1332,22 @@ def _(figure1, figure2, figure3, figure4, figure5):
         "two-state lambda minus driver lambda [kcal/mol]": f"{assembled - direct:.1e}",
         "contact case, grid 200 vs 400 [kcal/mol]": f"{contact[0]:.4f} vs {contact[1]:.4f}",
         "water/methanol 1e-4, grid 160 vs 300 [kcal/mol]": f"{mixture[0]:.4f} vs {mixture[1]:.4f}",
+        "Fig. 1: eps_inf/eps_s; eps_r/eps_s on the cavity surface (min, max)": f"{eps_inf_w / eps_s_w:.3f}; {surface_ratio.min():.3f}, {surface_ratio.max():.3f}",
+        "Fig. 2: lambda at d = 5 A per mu/v, and linear [kcal/mol]": ", ".join(f"{x:.2f}" for x in lam5) + f"; {lin5:.2f}",
+        "Fig. 2: rise from d = 5 A to 9a per mu/v, and linear [kcal/mol]": ", ".join(f"{b - a:.2f}" for a, b in zip(lam5, lam9)) + f"; {lin9 - lin5:.2f}",
+        "Fig. 2: lambda_lin - lambda at d = 5 A per mu/v [kcal/mol]": ", ".join(f"{lin5 - x:.3f}" for x in lam5),
         "bulk linear, bulk DSCFT [kcal/mol]": f"{figure3['bulk_linear']:.2f}, {figure3['bulk']:.2f}",
         "wall, metal at d/a = 2 (fine grid) [kcal/mol]": f"{figure3['local_lam']['wall']:.3f}, {figure3['local_lam']['metal']:.3f}",
         "wall, metal at d/a = 2 (sweep grid) [kcal/mol]": f"{figure3['lam']['wall'][i2]:.3f}, {figure3['lam']['metal'][i2]:.3f} (d/a = {figure3['d_over_a'][i2]:.2f})",
-        "per-decade integrals: bulk, wall, metal [kcal/mol]": f"{sums['bulk']:.3f}, {sums['wall']:.3f}, {sums['metal']:.3f}",
+        "Fig. 3: D_R magnitude at 10% below linear [C/m^2], bulk radius [a]": f"{figure3['D_onset']:.3f}, {figure3['r_onset'] / RADIUS:.2f}",
+        "Fig. 3: inside that contour: bulk, wall, metal [kcal/mol]": ", ".join(f"{split[k][0]:.2f}" for k in ("bulk", "wall", "metal")),
+        "Fig. 3: outside that contour: bulk, wall, metal [kcal/mol]": ", ".join(f"{split[k][1]:.2f}" for k in ("bulk", "wall", "metal")),
+        "Fig. 3: peak w_lambda [kT] at D_R magnitude [C/m^2]": f"{np.nanmax(w_kT):.2f} at {figure3['D_curve'][np.nanargmax(w_kT)]:.3f}",
+        "Fig. 3: w_lambda at the bulk cavity surface [kT], D_R magnitude there": f"{np.interp(D_contact, figure3['D_curve'], w_kT):.2f}, {D_contact:.3f}",
+        "Fig. 3: D_R magnitude on the metal surface between ion and electrode, d = 2a": f"{D_metal_gap:.3f}",
+        "Fig. 3: inside w > 0.01 kT: bulk, wall, metal [kcal/mol]": ", ".join(f"{contour[k][0]:.2f}" for k in ("bulk", "wall", "metal")),
+        "Fig. 3: outside w > 0.01 kT: bulk, wall, metal [kcal/mol]": ", ".join(f"{contour[k][1]:.2f}" for k in ("bulk", "wall", "metal")),
+        "Fig. 3: reach of w > 0.01 kT [a]: bulk radius, wall and metal sideways": ", ".join(f"{contour[k][2]:.2f}" for k in ("bulk", "wall", "metal")),
         "C0, C1 [kcal/mol]": f"{g['C0']:.4f}, {g['C1']:.4f}",
         "lambda_m/(C0 phi) at phi = 0.0025": f"{dec['mixing'][1] / (g['C0'] * phi[1]):.4f}",
         "lambda_m/(C1 ln(1/phi)) at phi = 0.95": f"{np.interp(0.95, phi, dec['mixing']) / (g['C1'] * np.log(1 / 0.95)):.4f}",
@@ -1189,6 +1355,11 @@ def _(figure1, figure2, figure3, figure4, figure5):
         "Fe lambda red (MeOH, water) [kcal/mol]": f"{figure5['reduction']['total'][0]:.2f}, {figure5['reduction']['total'][-1]:.2f}",
         "Fe lambda symmetric (MeOH, water) [kcal/mol]": f"{figure5['symmetric'][0]:.2f}, {figure5['symmetric'][-1]:.2f}",
         "f at phi_w = 0.05: DSCFT, BLDC, MD": f"{np.interp(0.05, figure5['phi'], figure5['f_dscft']):.3f}, {bldc_shape(0.05):.3f}, {figure5['md']['f'][1]:.3f}",
+        "Fe red at phi_w = 0.01: total, mixing [kcal/mol]": f"{at(0.01, 'total'):.2f}, {at(0.01, 'mixing'):.2f}",
+        "Fe red at phi_w = 0.05: total, mix, or, p + field, t": f"{at(0.05, 'total'):.2f}, {at(0.05, 'mixing'):.2f}, {at(0.05, 'orientational'):.2f}, {at(0.05, 'polarization') + at(0.05, 'field'):.2f}, {at(0.05, 'translation'):.2f}",
+        "Fe red at phi_w = 1: total, mix, or, p + field, t": f"{at(1, 'total'):.2f}, {at(1, 'mixing'):.2f}, {at(1, 'orientational'):.2f}, {at(1, 'polarization') + at(1, 'field'):.2f}, {at(1, 'translation'):.2f}",
+        "Fe red: min lambda_t, phi_w there": f"{red5['translation'].min():.2f}, {phi5[np.argmin(red5['translation'])]:.3f}",
+        "surface water at phi_w = 0.01: Fe3+, Fe2+": f"{np.interp(0.01, phi5, figure5['surface3']):.3f}, {np.interp(0.01, phi5, figure5['surface2']):.3f}",
         "capacity liquids (mu [D], v [A^3], alpha [A^3])": "; ".join("%.2f, %.1f, %.2f" % p for p in figure2["parameters"]),
     }
     mo.md("\n".join(["| quantity | value |", "|---|---|"] + [f"| {k} | {v} |" for k, v in rows.items()]))
