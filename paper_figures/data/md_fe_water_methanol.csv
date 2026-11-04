@@ -1,0 +1,18 @@
+# Fe3+/Fe2+ at Fe(110), d = 5 A, T = 300 K, water-methanol (V3 MD set, 2026-10-20).
+# lambda: slope estimate -1/2 d<dE>/d eta, mean over 3 replicas, SE = std/sqrt(3), kcal/mol.
+# f: (lambda(phi) - lambda(0)) / (lambda(1) - lambda(0)); SE from first-order propagation of the three SEs.
+# Source: explorations/md_v3_publication_20261020/data/composition_summary.csv
+# (columns phi_w, lambda_slope, lambda_slope_se, raw_shape, raw_shape_se).
+phi_w,lambda_kcal_mol,lambda_se_kcal_mol,f,f_se
+0.0,31.8899,0.0669,0.00000,0.00000
+0.05,44.1028,0.5845,0.72012,0.03465
+0.1,46.3935,0.4710,0.85519,0.02807
+0.2,46.8538,0.6213,0.88233,0.03688
+0.3,47.5300,0.2386,0.92220,0.01473
+0.4,47.6873,0.0877,0.93147,0.00680
+0.5,48.6169,0.2356,0.98628,0.01466
+0.6,48.3332,0.4633,0.96956,0.02770
+0.7,48.2748,0.0767,0.96611,0.00643
+0.8,48.5881,0.2425,0.98459,0.01504
+0.9,48.8902,0.1429,1.00240,0.00967
+1.0,48.8495,0.0803,1.00000,0.00000
