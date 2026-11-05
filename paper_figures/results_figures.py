@@ -597,7 +597,7 @@ def plot_figure1(data):
         label(ax_b, x_row, row, rf"$+{q}$", CHARGE_COLORS[q], ha="center",
               bbox=dict(facecolor="white", edgecolor="none", pad=0.25))
     ax_b.set(xlim=(0, 8), ylim=(-0.16, 1.06))
-    ax_b.set_xlabel(r"$r-a$ [Å]")
+    ax_b.set_xlabel(r"$r-a$ (Å)")
     ax_b.set_ylabel(r"$\langle\cos\theta\rangle$")
 
     # (c) Reorganization versus radius.
@@ -616,8 +616,8 @@ def plot_figure1(data):
                     side=side, ha="left")
     curve_label(ax_c, *on_curve(2.2, radii, data["linear"]), "linear response", side="above right")
     ax_c.set(xlim=(1, 4.8), ylim=(0, 48))
-    ax_c.set_xlabel(r"$a$ [Å]")
-    ax_c.set_ylabel(r"$\lambda$ [kcal/mol]")
+    ax_c.set_xlabel(r"$a$ (Å)")
+    ax_c.set_ylabel(r"$\lambda$ (kcal/mol)")
 
     for ax, letter in zip((ax_a, ax_b, ax_c), "abc"):
         panel_label(ax, letter, inset=0.42 if letter == "a" else 0.46)
@@ -646,8 +646,9 @@ def _():
 
     Five model liquids share $\varepsilon_\infty=1.8$ and $\varepsilon_{\mathrm s}=8$ but differ in the
     dipole density $\bar\mu/v$, which is the saturated orientational polarization. The values double
-    from $0.03$ to $0.48$ D Å$^{-3}$. Real solvents lie near the low end (gas-phase dipole over molar
-    volume: methanol $0.025$, DMSO $0.033$, acetonitrile $0.045$, model water $0.062$); the larger
+    from $0.10$ to $1.60$ C/m$^2$ ($0.03$ to $0.48$ D Å$^{-3}$). Real solvents lie near the low end
+    (gas-phase dipole over molar volume: methanol $0.084$, DMSO $0.11$, acetonitrile $0.15$,
+    model water $0.21$ C/m$^2$); the larger
     values are fictitious liquids that approach the linear limit.
     (a) Pure-solvent constitutive law $P_{\mathrm{or}}=(\bar\mu/v)\,L(\beta\bar\mu E)$, on log axes.
     (b) $\lambda$ versus $d/a$ for $+3\to+2$, $a=3.31$ Å, metal.
@@ -686,9 +687,10 @@ def compute_figure2():
     E = np.geomspace(1e-3, 10, 600)  # V/Angstrom
     beta = constants.calculate_beta(TEMPERATURE)
     polarization = [
-        c * langevin(beta * s.dipole_moment_si * E * 1e10) for c, s in zip(capacities, liquids)
+        c * DEBYE_PER_A3 * langevin(beta * s.dipole_moment_si * E * 1e10)
+        for c, s in zip(capacities, liquids)
     ]
-    linear_polarization = EPS0 * (eps_s - eps_inf) * E * 1e10 / DEBYE_PER_A3
+    linear_polarization = EPS0 * (eps_s - eps_inf) * E * 1e10  # C/m^2
 
     # (b) Reorganization versus electrode distance.
     d_over_a = np.linspace(1.1, 9.0, 80)
@@ -719,13 +721,13 @@ def plot_figure2(data):
     # One legend for both panels (the colors are the same liquids), ordered as the curves.
     ax_a.legend(
         [linear_line, *lines[::-1]],
-        [r"$\infty$ (linear)", *[f"{c:.2f}" for c in caps[::-1]]],
-        title=r"$\bar\mu/v$ [D Å$^{-3}$]", loc="upper left", alignment="left", handlelength=2.2,
+        [r"$\infty$ (linear)", *[f"{c * DEBYE_PER_A3:.2f}" for c in caps[::-1]]],
+        title=r"$\bar\mu/v$ (C/m$^2$)", loc="upper left", alignment="left", handlelength=2.2,
         borderaxespad=0.6, labelspacing=0.25, title_fontsize=7.5,
     )
-    ax_a.set(xscale="log", yscale="log", xlim=(1e-3, 10), ylim=(1e-4, 3))
-    ax_a.set_xlabel(r"$E$ [V/Å]")
-    ax_a.set_ylabel(r"$P_{\mathrm{or}}$ [D Å$^{-3}$]")
+    ax_a.set(xscale="log", yscale="log", xlim=(1e-3, 10), ylim=(1e-4 * DEBYE_PER_A3, 3 * DEBYE_PER_A3))
+    ax_a.set_xlabel(r"$E$ (V/Å)")
+    ax_a.set_ylabel(r"$P_{\mathrm{or}}$ (C/m$^2$)")
 
     x = data["d_over_a"]
     ax_b.plot(x, data["linear"], zorder=3, **LINEAR)
@@ -733,7 +735,7 @@ def plot_figure2(data):
         ax_b.plot(x, lam, color=color)
     ax_b.set(xlim=(1, 9), ylim=(3, 22), yticks=[5, 10, 15, 20])
     ax_b.set_xlabel(r"$d/a$")
-    ax_b.set_ylabel(r"$\lambda$ [kcal/mol]")
+    ax_b.set_ylabel(r"$\lambda$ (kcal/mol)")
 
     panel_label(ax_a, "a", inset=0.52)
     panel_label(ax_b, "b", inset=0.52)
@@ -935,7 +937,7 @@ def plot_figure3(data):
                 handletextpad=0.6)
     ax_a.set(xlim=(1.1, 6), ylim=(5, 29.5))
     ax_a.set_xlabel(r"$d/a$")
-    ax_a.set_ylabel(r"$\lambda$ [kcal/mol]")
+    ax_a.set_ylabel(r"$\lambda$ (kcal/mol)")
     # Name each gap just right of d/a = 2, along its midline: the wall and image
     # gaps narrow and rise, so their labels follow them (angle in display space).
     flat = np.ones_like(x)
@@ -957,7 +959,7 @@ def plot_figure3(data):
     bar.ax.tick_params(direction="out", length=2, width=0.5, labelsize=7, right=True, which="both")
     bar.ax.tick_params(which="minor", length=1.2)
     bar.outline.set_linewidth(0.5)
-    bar.set_label(r"$w_\lambda$ [$k_{\mathrm{B}}T$]", labelpad=2)
+    bar.set_label(r"$w_\lambda$ ($k_{\mathrm{B}}T$)", labelpad=2)
 
     for ax, letter in zip((ax_a, ax_b, ax_c), "abc"):
         panel_label(ax, letter)
@@ -1073,7 +1075,7 @@ def plot_figure4(data):
     label(ax_a, 0.96, 0.725, r"$\alpha_{\mathrm{A}}/\alpha_{\mathrm{B}}$", "0.3", ha="right", va="top")
     ax_a.set(xlim=(0, 1), ylim=(-0.15, 0.77))
     ax_a.set_xlabel(r"$\varphi_{\mathrm{A}}^{\infty}$")
-    ax_a.set_ylabel(r"$\lambda$ [kcal/mol]")
+    ax_a.set_ylabel(r"$\lambda$ (kcal/mol)")
 
     # (b) Preferential solvation at the cavity surface; the shading is the mismatch.
     surface_R, surface_P = smooth(data["surface_R"]), smooth(data["surface_P"])
@@ -1124,7 +1126,7 @@ def plot_figure4(data):
                 COMPONENT_COLORS["field"], side="below")
     ax_c.set(xlim=(0, 1), ylim=(-0.62, 0.84))
     ax_c.set_xlabel(r"$\varphi_{\mathrm{A}}^{\infty}$")
-    ax_c.set_ylabel(r"$\lambda$ [kcal/mol]")
+    ax_c.set_ylabel(r"$\lambda$ (kcal/mol)")
 
     for ax, letter in zip((ax_a, ax_b, ax_c), "abc"):
         panel_label(ax, letter)
@@ -1156,10 +1158,10 @@ def _():
     (a) MD snapshots from `paper_figures/data/md_snapshot.png`: the simulation cell, the electrode
     surface beneath the ion, and the Fe$^{3+}$ first solvation shell. The image is scaled to the panel
     width at its own aspect ratio; without the file a placeholder is drawn.
-    (b) $f(\varphi_w)=[\lambda(\varphi_w)-\lambda(0)]/[\lambda(1)-\lambda(0)]$ for the DSCFT symmetric
+    (b) $f(\varphi_{\mathrm w}^{\infty})=[\lambda(\varphi_{\mathrm w}^{\infty})-\lambda(0)]/[\lambda(1)-\lambda(0)]$ for the DSCFT symmetric
     directional mean, the homogeneous BLDC interpolation, and MD.
     (c) Signed components of $\lambda$ for Fe$^{3+}\to$Fe$^{2+}$, from pure methanol. Below
-    $\varphi_w\approx0.01$ the components change over many decades of $\varphi_w$, which a linear
+    $\varphi_{\mathrm w}^{\infty}\approx0.01$ the components change over many decades of $\varphi_{\mathrm w}^{\infty}$, which a linear
     axis shows as a nearly vertical rise at the left edge.
     """)
     return
@@ -1252,8 +1254,8 @@ def plot_figure5(data):
     curve_label(ax_b, md["phi_w"][1], md["f"][1], "MD", side="right", gap=5)
     curve_label(ax_b, *on_curve(0.45, grid, bldc_shape(grid)), "BLDC", side="below right")
     ax_b.set(xlim=(0, 1), ylim=(0, 1.13))
-    ax_b.set_xlabel(r"$\varphi_w$")
-    ax_b.set_ylabel(r"$f(\varphi_w)$")
+    ax_b.set_xlabel(r"$\varphi_{\mathrm{w}}^{\infty}$")
+    ax_b.set_ylabel(r"$f(\varphi_{\mathrm{w}}^{\infty})$")
 
     # (c) Signed contributions, Fe3+ -> Fe2+, from pure methanol. Below phi_w ~ 0.01
     # the components change over many decades, which shows as a nearly vertical rise.
@@ -1272,8 +1274,8 @@ def plot_figure5(data):
         curve_label(ax_c, *on_curve(x, phi, red[name]), COMPONENT_LABELS[name], COMPONENT_COLORS[name],
                     side=side, bbox=box)
     ax_c.set(xlim=(-0.02, 1.02), ylim=(-7.5, 16), xticks=np.linspace(0, 1, 6), yticks=[-5, 0, 5, 10, 15])
-    ax_c.set_xlabel(r"$\varphi_w$")
-    ax_c.set_ylabel(r"$\lambda$ [kcal/mol]")
+    ax_c.set_xlabel(r"$\varphi_{\mathrm{w}}^{\infty}$")
+    ax_c.set_ylabel(r"$\lambda$ (kcal/mol)")
 
     # The snapshot already starts in the panel-label column, so its label needs no inset.
     panel_label(ax_a, "a", inset=0.0 if snapshot.exists() else 0.46)
