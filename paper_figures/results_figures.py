@@ -1153,8 +1153,9 @@ def _():
 
     Fe$^{3+}$/Fe$^{2+}$ with $a=3.31$ Å, $d=5$ Å, metal. Methanol has $\bar\mu=1.70$ D,
     $v=67.3$ Å$^3$, and $\alpha=3.29$ Å$^3$.
-    (a) Placeholder for MD snapshots (simulation cell, Fe$^{3+}$ solvation shell). Save an image as
-    `paper_figures/data/md_snapshot.png` and it is drawn here instead.
+    (a) MD snapshots from `paper_figures/data/md_snapshot.png`: the simulation cell, the electrode
+    surface beneath the ion, and the Fe$^{3+}$ first solvation shell. The image is scaled to the panel
+    width at its own aspect ratio; without the file a placeholder is drawn.
     (b) $f(\varphi_w)=[\lambda(\varphi_w)-\lambda(0)]/[\lambda(1)-\lambda(0)]$ for the DSCFT symmetric
     directional mean, the homogeneous BLDC interpolation, and MD.
     (c) Signed components of $\lambda$ for Fe$^{3+}\to$Fe$^{2+}$, from pure methanol. Below
@@ -1223,7 +1224,15 @@ def plot_figure5(data):
     # (a) MD snapshots, or a placeholder until the image exists.
     snapshot = DATA / "md_snapshot.png"
     if snapshot.exists():
-        ax_a.imshow(plt.imread(snapshot))
+        # The image has no tick labels, so it also takes the room they use in the other
+        # panels: it starts at the panel-label column, and its top and right edges line up
+        # with the plot frames. The height follows from the image's aspect ratio.
+        image = plt.imread(snapshot)[..., :3]
+        left, right, top = 0.06, ax_a.get_position().x1 * FIG_WIDTH, PANEL_BOTTOM + PANEL_HEIGHT
+        height = (right - left) * image.shape[0] / image.shape[1]
+        ax_a.set_position([left / FIG_WIDTH, (top - height) / FIG_HEIGHT,
+                           (right - left) / FIG_WIDTH, height / FIG_HEIGHT])
+        ax_a.imshow(image)
         ax_a.set_axis_off()
     else:
         ax_a.set(xticks=[], yticks=[])
@@ -1266,8 +1275,10 @@ def plot_figure5(data):
     ax_c.set_xlabel(r"$\varphi_w$")
     ax_c.set_ylabel(r"$\lambda$ [kcal/mol]")
 
-    for ax, letter in zip((ax_a, ax_b, ax_c), "abc"):
-        panel_label(ax, letter)
+    # The snapshot already starts in the panel-label column, so its label needs no inset.
+    panel_label(ax_a, "a", inset=0.0 if snapshot.exists() else 0.46)
+    panel_label(ax_b, "b")
+    panel_label(ax_c, "c")
     return fig
 
 
