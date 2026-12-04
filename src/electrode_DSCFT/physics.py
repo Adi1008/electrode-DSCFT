@@ -19,7 +19,7 @@ EPSILON_0 = constants.EPSILON_0
 E = constants.E
 DEFAULT_TEMP = constants.DEFAULT_TEMP
 
-FREE_ENERGY_COMPONENTS = (
+FREE_ENERGY_TERMS = (
     "translation",
     "mixing",
     "orientational",
@@ -29,7 +29,7 @@ FREE_ENERGY_COMPONENTS = (
 )
 
 # e**2 / (4*pi*epsilon_0 * 1 Angstrom) in kcal/mol
-_COULOMB_ENERGY_KCAL_ANGSTROM = (
+COULOMB_ENERGY_KCAL_ANGSTROM = (
     E**2
     / (4 * np.pi * EPSILON_0 * constants.ANGSTROM_TO_M)
     * constants.calculate_beta()
@@ -261,7 +261,7 @@ def _solvent_reference_volume_fractions_array(
     return np.where(has_wall[:, None], wall_reference, reference)
 
 
-def _free_energy_components_array(
+def _free_energy_terms_array(
     csts,
     local_volume_fractions,
     bulk_volume_fractions,
@@ -337,7 +337,7 @@ def _calculate_equilibrium_fields_array(csts, bulk_volume_fractions, D_field, gr
     alternating update can leave large residuals in preferentially solvated
     mixtures. Return flattened arrays: the susceptibilities chi_or, chi_el
     and chi_or_par, the pressure u, field_magnitude, local_volume_fractions
-    (N, S) and the free_energy_components.
+    (N, S) and the free_energy_terms.
     """
     bulk = np.asarray(bulk_volume_fractions, dtype=float)
     beta_u = _surface_beta_u_array(csts, grid)
@@ -373,7 +373,7 @@ def _calculate_equilibrium_fields_array(csts, bulk_volume_fractions, D_field, gr
     chi_el, chi_or, chi_or_par = _susceptibilities_array(
         csts, local_volume_fractions, field_magnitude
     )
-    free_energy_components = _free_energy_components_array(
+    free_energy_terms = _free_energy_terms_array(
         csts=csts,
         local_volume_fractions=local_volume_fractions,
         bulk_volume_fractions=bulk,
@@ -391,7 +391,7 @@ def _calculate_equilibrium_fields_array(csts, bulk_volume_fractions, D_field, gr
         "chi_or_par": chi_or_par,
         "u": u,
         "field_magnitude": field_magnitude,
-        "free_energy_components": free_energy_components,
+        "free_energy_terms": free_energy_terms,
         "local_volume_fractions": local_volume_fractions,
     }
 
@@ -425,7 +425,7 @@ def _calculate_nonequilibrium_fields_array(
     grad_psi_el_z = -(np.ravel(D_final["D_z"]) + chi_or * grad_psi_or_z) / (1 + chi_el)
     electronic_gradient_magnitude = np.sqrt(grad_psi_el_x**2 + grad_psi_el_z**2)
 
-    free_energy_components = _free_energy_components_array(
+    free_energy_terms = _free_energy_terms_array(
         csts=csts,
         local_volume_fractions=local_volume_fractions,
         bulk_volume_fractions=bulk_volume_fractions,
@@ -440,7 +440,7 @@ def _calculate_nonequilibrium_fields_array(
 
     return {
         "electronic_field_magnitude": electronic_gradient_magnitude,
-        "free_energy_components": free_energy_components,
+        "free_energy_terms": free_energy_terms,
     }
 
 
@@ -563,6 +563,63 @@ def bulk_dielectric_constants(
     return float(1.0 + chi_el), float(1.0 + chi_el + chi_or)
 
 
+def _langevin(x, small_x: float = 1e-2):
+    """Return L(x) = coth(x) - 1/x, with its series below small_x. Vectorized."""
+    x = np.asarray(x, dtype=float)
+    small = np.abs(x) < small_x
+    xs = np.where(small, x, 0.0)
+    xl = np.where(small, 1.0, x)
+    return np.where(
+        small,
+        xs / 3.0 - xs**3 / 45.0 + 2.0 * xs**5 / 945.0,
+        1.0 / np.tanh(xl) - 1.0 / xl,
+    )
+
+
+def dipole_alignment(solvent, field_V_per_A, temperature: float = DEFAULT_TEMP):
+    """Return the mean dipole alignment <cos theta> = L(beta mu E) of a solvent.
+
+    field_V_per_A is the local electric field magnitude E in V/Angstrom, as a
+    scalar or an array, and L(x) = coth(x) - 1/x is the Langevin function.
+    """
+    beta = constants.calculate_beta(temperature)
+    field = np.asarray(field_V_per_A, dtype=float) * 1e10
+    return _langevin(beta * solvent.dipole_moment_si * field)
+
+
+def orientational_polarization(
+    solvent, field_V_per_A, temperature: float = DEFAULT_TEMP
+):
+    """Return the orientational polarization P_or = (mu/v) L(beta mu E) in C/m^2.
+
+    This is the constitutive law of a pure liquid at its bulk density, for a
+    local field E in V/Angstrom given as a scalar or an array. In weak fields
+    it reduces to eps_0 (eps_s - eps_inf) E.
+    """
+    dipole_density = solvent.dipole_moment_si / solvent.molecular_volume_si
+    return dipole_density * dipole_alignment(solvent, field_V_per_A, temperature)
+
+
+def mixing_rule_permittivities(pure_eps_inf, pure_eps_s, volume_fractions):
+    """Return (eps_inf, eps_s) of a homogeneous mixture from its pure components.
+
+    eps_inf follows Clausius-Mossotti mixing,
+        (eps_inf - 1)/(eps_inf + 2) = sum_i phi_i (eps_inf,i - 1)/(eps_inf,i + 2),
+    and eps_s follows Onsager mixing,
+        (eps_s - 1)(2 eps_s + 1)/eps_s = sum_i phi_i (eps_s,i - 1)(2 eps_s,i + 1)/eps_s,i,
+    as in Zhuang and Wang (2016), Eqs. 23-25. volume_fractions has the
+    components along its last axis, so an array of compositions gives arrays.
+    """
+    eps_inf_i = np.asarray(pure_eps_inf, dtype=float)
+    eps_s_i = np.asarray(pure_eps_s, dtype=float)
+    phi = np.asarray(volume_fractions, dtype=float)
+    clausius_mossotti = phi @ ((eps_inf_i - 1) / (eps_inf_i + 2))
+    eps_inf = (1 + 2 * clausius_mossotti) / (1 - clausius_mossotti)
+    onsager = phi @ ((eps_s_i - 1) * (2 * eps_s_i + 1) / eps_s_i)
+    eps_s = (onsager + 1 + np.sqrt((onsager + 1) ** 2 + 8)) / 4
+    return eps_inf, eps_s
+
+
 def vacuum_reference_energy(
     charge, radius, distance, image_charge_factor: float = -1.0
 ):
@@ -577,8 +634,11 @@ def vacuum_reference_energy(
     distance d in Angstrom, and kappa = image_charge_factor. The terms are
     the Born self-energy, the ion-image interaction, the ion's field removed
     from the electrode half-space, and the image's field with its
-    finite-cavity correction C.
+    finite-cavity correction C. For distance=None (bulk, no electrode) only
+    the Born term remains.
     """
+    if distance is None:
+        return 0.5 * COULOMB_ENERGY_KCAL_ANGSTROM * charge**2 / radius
     a, d, kappa = radius, distance, image_charge_factor
     finite_cavity = (
         4 * a * d / (4 * d**2 - a**2) - np.log((2 * d + a) / (2 * d - a))
@@ -586,7 +646,7 @@ def vacuum_reference_energy(
     geometry_factor = (
         1 / a + kappa / (2 * d) - 1 / (4 * d) + kappa**2 * (1 / (4 * d) - finite_cavity)
     )
-    return 0.5 * _COULOMB_ENERGY_KCAL_ANGSTROM * charge**2 * geometry_factor
+    return 0.5 * COULOMB_ENERGY_KCAL_ANGSTROM * charge**2 * geometry_factor
 
 
 def linear_response_lambda(
@@ -596,7 +656,8 @@ def linear_response_lambda(
 
     lambda_lin = G_ref(delta_q) * (1/eps_inf - 1/eps_s), where G_ref is the
     vacuum reference of the transferred charge delta_q. For a grounded metal
-    far from the ion this is Marcus's (1/a - 1/(2d)) expression.
+    far from the ion this is Marcus's formula, with the factor (1/a - 1/(2d)).
+    For distance=None it is the bulk value with the factor 1/a.
     """
     reference = vacuum_reference_energy(delta_q, radius, distance, image_charge_factor)
     return reference * (1.0 / eps_inf - 1.0 / eps_s)
@@ -716,7 +777,7 @@ def _calculate_fields(setup, kind, ion, final_ion=None):
     }
 
     if kind == "equilibrium":
-        free_energy_components = res["free_energy_components"]
+        free_energy_terms = res["free_energy_terms"]
         frozen_fields = {}
         charged_ion = ion
         ions = {"ion": ion}
@@ -737,7 +798,7 @@ def _calculate_fields(setup, kind, ion, final_ion=None):
             bulk_volume_fractions,
             grid,
         )
-        free_energy_components = res_noneq["free_energy_components"]
+        free_energy_terms = res_noneq["free_energy_terms"]
         frozen_fields = {
             "electronic_field_magnitude": res_noneq[
                 "electronic_field_magnitude"
@@ -746,11 +807,11 @@ def _calculate_fields(setup, kind, ion, final_ion=None):
         charged_ion = final_ion
         ions = {"initial_ion": ion, "final_ion": final_ion}
 
-    component_fields = {
-        name: free_energy_components[name].reshape(shape)
-        for name in FREE_ENERGY_COMPONENTS
+    term_fields = {
+        name: free_energy_terms[name].reshape(shape)
+        for name in FREE_ENERGY_TERMS
     }
-    g_local = sum(component_fields.values())
+    g_local = sum(term_fields.values())
 
     # The vacuum reference uses the charge present in this state, in the
     # cavity of the ion the solvent equilibrated to.
@@ -764,12 +825,12 @@ def _calculate_fields(setup, kind, ion, final_ion=None):
     )
 
     integral_scale = grid["tau_gap"] * grid["sigma_gap"] / csts["kcal_beta"]
-    energy_contributions = {
+    energy_terms = {
         name: float(trapezoid(trapezoid(field, axis=0), axis=0) * integral_scale)
-        for name, field in component_fields.items()
+        for name, field in term_fields.items()
     }
-    energy_contributions["field"] -= vacuum_reference
-    energy = sum(energy_contributions.values())
+    energy_terms["field"] -= vacuum_reference
+    energy = sum(energy_terms.values())
 
     fields = {
         "g_local": g_local,
@@ -786,7 +847,7 @@ def _calculate_fields(setup, kind, ion, final_ion=None):
         "eps_xz_eq": eps_xz_eq,  # ε_xz
         "field_dir_x": field_dir_x,  # D_x/|D|
         "field_dir_z": field_dir_z,  # D_z/|D|
-        **{f"g_{name}_local": field for name, field in component_fields.items()},
+        **{f"g_{name}_local": field for name, field in term_fields.items()},
     }
 
     return SolvationResult(
@@ -795,7 +856,7 @@ def _calculate_fields(setup, kind, ion, final_ion=None):
         grid=grid,
         fields=fields,
         volume_fractions=local_volume_fractions_grid,
-        energy_contributions_kcal_mol=energy_contributions,
+        energy_terms_kcal_mol=energy_terms,
         metadata={
             "solvents": tuple(solvents),
             **ions,
@@ -823,9 +884,9 @@ def calculate_equilibrium_fields(
 ):
     """Calculate equilibrium fields and excess solvation energy.
 
-    Energy components subtract the solvent at zero ion charge in the same
-    cavity and surface potential. The 'field' contribution includes the
-    subtraction of vacuum_reference_energy. All contributions add directly
+    Energy terms subtract the solvent at zero ion charge in the same
+    cavity and surface potential. The 'field' term includes the
+    subtraction of vacuum_reference_energy. All terms add directly
     to the total; the vacuum reference is recorded in metadata.
     """
     setup = _make_cavity_setup(
@@ -859,7 +920,7 @@ def calculate_nonequilibrium_fields(
     The solvent energy reference is the equilibrium zero-charge profile in
     the initial cavity, at the same surface potential as the frozen state.
     Polarization uses this state's frozen composition and relaxed electronic
-    field. The 'field' contribution already includes the vacuum subtraction.
+    field. The 'field' term already includes the vacuum subtraction.
     """
     setup = _make_cavity_setup(
         solvents,
@@ -891,13 +952,13 @@ def calculate_reorganization_energy(
     """Calculate reorganization energy for charge transfer.
 
     Set use_product_curve=False to compute on the reactant curve.
-    Return (lambda, G_noneq, G_eq, contributions), in kcal/mol, where
-    contributions is a dictionary of component differences.
+    Return (lambda, G_noneq, G_eq, terms), in kcal/mol, where terms is a
+    dictionary of the differences of the free-energy terms.
     On the product curve these are G_i(P|R) - G_i(P|P), with the product
     cavity used for both states. Composition and permanent orientations
     are frozen in P|R while electronic polarization relaxes. The common
     vacuum reference cancels in the field difference. These coupled
-    contributions may have either sign, including polarization, even though
+    terms may have either sign, including polarization, even though
     each state's polarization energy is nonnegative.
     """
     curve_ion = ion_product if use_product_curve else ion_reactant
@@ -929,14 +990,14 @@ def calculate_reorganization_energy(
     g_eq = eq_result.energy_kcal_mol
 
     lambda_reorg = g_noneq - g_eq
-    contributions = {
+    terms = {
         name: (
-            noneq_result.energy_contributions_kcal_mol[name]
-            - eq_result.energy_contributions_kcal_mol[name]
+            noneq_result.energy_terms_kcal_mol[name]
+            - eq_result.energy_terms_kcal_mol[name]
         )
-        for name in FREE_ENERGY_COMPONENTS
+        for name in FREE_ENERGY_TERMS
     }
-    return lambda_reorg, g_noneq, g_eq, contributions
+    return lambda_reorg, g_noneq, g_eq, terms
 
 
 def calculate_g_curves(

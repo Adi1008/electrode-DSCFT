@@ -1,0 +1,14 @@
+# Zhuang and Wang, J. Phys. Chem. B 120, 6373 (2016), doi:10.1021/acs.jpcb.6b03295, Fig. 2 (journal page 6379).
+# Fe2+/Fe3+ self-exchange reorganization energies in three solvent mixtures, read off the published figure
+# (color-line centers on the embedded image, linear axis calibration). Approximate readings, not author data.
+# x_A is the mole fraction of the first solvent of the pair; lambda and its reading uncertainty in kcal/mol.
+pair,x_A,lambda_kcal_mol,uncertainty_kcal_mol
+water_meoh,0.1,82.0285,0.25
+water_meoh,0.5,82.2420,0.25
+water_meoh,0.9,82.3132,0.25
+2propanol_pyridine,0.1,78.7722,0.25
+2propanol_pyridine,0.5,78.9146,0.25
+2propanol_pyridine,0.9,79.1993,0.25
+water_dmso,0.1,93.2857,0.25
+water_dmso,0.5,94.8929,0.25
+water_dmso,0.9,96.1786,0.25

@@ -125,6 +125,44 @@ class Solvent:
             float(surface_length) if surface_length is not None else None
         )
 
+    @classmethod
+    def from_permittivities(
+        cls,
+        eps_inf: float,
+        eps_s: float,
+        dipole_density: float,
+        temperature: float = 298.15,
+        name: Optional[str] = None,
+    ) -> "Solvent":
+        """Return the model liquid with bulk (eps_inf, eps_s) and dipole density mu/v.
+
+        dipole_density is in D/Angstrom^3. In the model, eps_inf - 1 is
+        proportional to alpha/v and eps_s - eps_inf to mu^2/(v T), so fixing
+        both permittivities and mu/v fixes mu, v, and alpha. The coefficients
+        come from physics.bulk_dielectric_constants, so the conventions match
+        the solver's.
+        """
+        from electrode_DSCFT import physics
+
+        if not (eps_s > eps_inf >= 1.0) or not dipole_density > 0.0:
+            raise ValueError("Require eps_s > eps_inf >= 1 and dipole_density > 0.")
+        # Unit coefficients from a probe with mu = 1 D and v = alpha = 1 Angstrom^3.
+        probe = cls(
+            name="probe", dipole_moment=1.0, molecular_volume=1.0, polarizability=1.0
+        )
+        unit_inf, unit_s = physics.bulk_dielectric_constants(
+            [probe], [1.0], temperature
+        )
+        dipole = (eps_s - eps_inf) / ((unit_s - unit_inf) * dipole_density)
+        volume = dipole / dipole_density
+        polarizability = (eps_inf - 1.0) * volume / (unit_inf - 1.0)
+        return cls(
+            name=name if name is not None else f"{dipole_density:g}",
+            dipole_moment=dipole,
+            molecular_volume=volume,
+            polarizability=polarizability,
+        )
+
     @property
     def name(self):
         """Return the name of the solvent."""

@@ -1,8 +1,8 @@
 # Fe3+/Fe2+ at Fe(110), d = 5 A, T = 300 K, water-methanol (V3 MD set, 2026-10-20).
 # lambda: slope estimate -1/2 d<dE>/d eta, mean over 3 replicas, SE = std/sqrt(3), kcal/mol.
 # f: (lambda(phi) - lambda(0)) / (lambda(1) - lambda(0)); SE from first-order propagation of the three SEs.
-# Source: explorations/md_v3_publication_20261020/data/composition_summary.csv
-# (columns phi_w, lambda_slope, lambda_slope_se, raw_shape, raw_shape_se).
+# Computed from the V3 MD export (dscft_md_v3_download/export): each replica's lambda is the
+# error-weighted slope of the window-mean gaps in gap_timeseries.csv.gz (lambda_slope in lambda_per_replica.csv).
 phi_w,lambda_kcal_mol,lambda_se_kcal_mol,f,f_se
 0.0,31.8899,0.0669,0.00000,0.00000
 0.05,44.1028,0.5845,0.72012,0.03465
