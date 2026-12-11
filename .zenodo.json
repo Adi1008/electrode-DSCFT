@@ -1,0 +1,33 @@
+{
+  "title": "electrode-DSCFT: code and data for \"Field theory for interfacial electron transfer in solvent mixtures\"",
+  "upload_type": "software",
+  "version": "1.0.0",
+  "description": "Dipolar self-consistent field theory (DSCFT) for ion solvation and electron transfer at electrode-electrolyte interfaces in mixed solvents.",
+  "creators": [
+    {
+      "name": "Shah, Aditya",
+      "affiliation": "Department of Chemical Engineering, Stanford University",
+      "orcid": "0000-0002-1633-2654"
+    },
+    {
+      "name": "Rudnicki, Paul",
+      "affiliation": "Department of Chemical Engineering, Stanford University",
+      "orcid": "0000-0003-3518-1721"
+    },
+    {
+      "name": "Qin, Jian",
+      "affiliation": "Department of Chemical Engineering, Stanford University",
+      "orcid": "0000-0001-6271-068X"
+    }
+  ],
+  "license": "MIT",
+  "keywords": [
+    "electron transfer",
+    "reorganization free energy",
+    "field theory",
+    "solvent mixtures",
+    "electrochemistry",
+    "dielectric saturation"
+  ],
+  "access_right": "open"
+}
