@@ -31,3 +31,5 @@ experiments/
 .coverage
 .coverage.*
 htmlcov/
+# Editor settings
+.vscode/
