@@ -135,7 +135,7 @@ def test_distance_is_greater_than_radii():
     """Test that an error is raised if the distance from the ion center to the electrode surface is less than the ion radius."""
     with pytest.raises(
         ValueError,
-        match="The distance to the electrode surface must be greater than the radius of the ion so that the ion does not ''overlap'' with the electrode.",
+        match="must exceed the ion radius",
     ):
         ion = components.Ion(radius=1.0, charge=1, name="test_ion1")
         image_charge = components.Ion(

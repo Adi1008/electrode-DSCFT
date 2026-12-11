@@ -12,7 +12,7 @@ convention and geometry, this script recomputes
     (2016), in three solvent mixtures (paper_figures/data/zhuang_wang_2016_fig2.csv),
 and writes the comparison to paper_figures/output/benchmarks.txt.
 
-The two-ion geometry is not part of the package's System API, so this script
+The two-ion geometry is not part of the package's public functions, so this script
 builds its own bispherical grid around both ions and calls the package's local
 solver directly. The solver, the prescribed displacement field, and the energy
 expressions are the ones every manuscript figure uses.

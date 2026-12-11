@@ -4,21 +4,7 @@ This package applies the dipolar self-consistent field theory (DSCFT) framework 
 
 ## Reproducing the manuscript figures
 
-The commands below use [uv](https://docs.astral.sh/uv/), a Python package manager. To
-install it on macOS or Linux, run
-
-```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-On Windows, run
-
-```bash
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-With an existing Python, `pip install uv` also works. Open a new terminal afterwards so that
-`uv` is on the path. Then run:
+The commands below use [uv](https://docs.astral.sh/uv/), a Python package manager. Run the following in your terminal:
 
 ```bash
 git clone https://github.com/Adi1008/electrode-DSCFT.git
@@ -27,42 +13,25 @@ uv run python paper_figures/manuscript_figures.py
 uv run python paper_figures/benchmarks.py
 ```
 
-On the first call, `uv` installs Python 3.13 and the locked dependencies into `.venv/`.
-The first script is a marimo notebook run as a script. It saves every computed figure in the
-manuscript, including the appendix figures, as a PDF in `paper_figures/output/`, together
-with `numbers.txt`, the table of every number the manuscript quotes from the calculations.
+The first script is a marimo notebook run as a script. It reproduces every computed figure in the
+manuscript, including the appendix figures.
+These are saved as PDFs in `paper_figures/output/`, together
+with `numbers.txt`, which lists the numbers the manuscript quotes from the figure calculations.
 The first run takes about 15 minutes; later runs reuse the data cached in
-`paper_figures/cache/`. The second script recomputes the literature benchmarks of the
-appendix (Zhuang and Wang 2015 and 2016) and writes `paper_figures/output/benchmarks.txt`.
-To open the notebook interactively, run `uv run marimo edit paper_figures/manuscript_figures.py`.
-If XeLaTeX is installed, the figure text is typeset with it, as in the manuscript; otherwise
-matplotlib's own fonts are used.
+`paper_figures/cache/`.
 
-The only inputs besides the package are the files in `paper_figures/data/`: the MD
+The second script recomputes the literature benchmarks of the
+appendix (Zhuang and Wang 2015 and 2016) and writes `paper_figures/output/benchmarks.txt`.
+
+The only inputs besides the package are the files in `paper_figures/data/`, which contain the MD
 reorganization energies, energy gaps, box heights, and system table (molecule counts and
 electrode separations), the MD snapshot image, and the points read off Fig. 2 of Zhuang and
-Wang (2016). Each file's header states its source.
-
-## Key Features
-
-`electrode-DSCFT` uses dipolar self-consistent field theory to calculate:
-
-- **Solvation free energies** for ions near metallic electrodes in pure or mixed solvents
-- **Reorganization energies** (λ) for electron transfer reactions
-- **Free energy curves** (G-curves) along electron transfer reaction coordinates
-
-Additional features include:
-
-- Pre-built library of common solvents (water, methanol, DMSO, acetonitrile, etc.) and ions (Li⁺, Fe²⁺/³⁺, etc.), with the ability to define custom components
-- Support for mixed solvent systems that have different affinities (attractive or repulsive) for the electrode surface
-- Temperature-dependent calculations
-- Anisotropic dielectric tensor calculations
-- Comprehensive visualization tools for fields
+Wang (2016). `gap_timeseries.csv.gz` also holds the raw MD energy gaps, every 1 ps sample of all 180
+simulations, so the MD estimates can be refit.
 
 ## Installation
 
-Python ≥ 3.11 is required (the `uv` environment uses Python 3.13), with numpy, scipy,
-matplotlib, tqdm, pyyaml, and marimo (for the figure notebook).
+Python ≥ 3.11 is required (the `uv` environment uses Python 3.13).
 
 ```bash
 git clone https://github.com/Adi1008/electrode-DSCFT.git
@@ -70,207 +39,125 @@ cd electrode-DSCFT
 uv sync --locked
 ```
 
-`uv sync` also installs the development tools (pytest, ruff). With pip, use
-`pip install -e .` and run the figure notebook with
-`python paper_figures/manuscript_figures.py`.
+`uv sync` also installs the development tools (pytest, ruff). With pip, use `pip install -e .`.
+
+To use the package in another project without cloning, add it from GitHub:
+
+```bash
+uv add git+https://github.com/Adi1008/electrode-DSCFT
+```
 
 ## Quick Start
 
 ### Example 1: Reorganization energy of Fe³⁺/Fe²⁺ near a metal electrode
 
-Define the components first, then the `System`:
-
 ```python
-from electrode_DSCFT import System, components
+import electrode_DSCFT as dscft
 
-water = components.Solvent("water")
-fe3 = components.Ion("fe3hydrated")  # reactant, radius 3.18 A
-fe2 = components.Ion("fe2hydrated")  # product, radius 3.31 A
+water = dscft.Solvent("water")
+fe3 = dscft.Ion("fe3hydrated")  # reactant, radius 3.18 A
+fe2 = dscft.Ion("fe2hydrated")  # product, radius 3.31 A
 
-system = System(
-    solvents=[water],
-    volume_fractions=[1.0],
-    reactant=fe3,
-    product=fe2,
-    distance=5.0,              # Angstrom, ion center to electrode; None for bulk
-    image_charge_factor=-1.0,  # -1 grounded metal, 0 wall without an image
-    temperature=298.15,        # K
-    grid=100,                  # N x N bispherical grid
-)
-
-rx = system.reorganization()   # lambda = G(P|R) - G(P), kcal/mol
-print(f"lambda = {rx.total:.2f} kcal/mol, linear response {rx.linear_total:.2f} kcal/mol")
-print(rx.terms)
+# lambda = G(P|R) - G(P) in kcal/mol, 5 A from a grounded metal
+reorg = dscft.reorganization(fe3, fe2, water, distance=5.0)
+print(f"lambda = {reorg.total:.2f} kcal/mol, linear response {reorg.linear_total:.2f} kcal/mol")
+print(reorg.terms)
 ```
 
-`rx.terms` holds the signed differences $\lambda_i=G_i(P|R)-G_i(P)$, which sum to
-`rx.total`. In $P|R$, the product charge acts on the frozen reactant composition and
-permanent-dipole orientations, while electronic polarization relaxes. Each term uses the
-composition and electronic field of its own state. Both states use the product cavity by
-default (here the Fe²⁺ cavity, although the two radii differ), so the common vacuum
-reference cancels in `field`. Although each state's
-polarization energy is nonnegative, individual lambda terms can have either sign;
-they are coupled terms of a free-energy difference, not independent positive
-relaxation costs. `rx.linear_total` is the linear-response value on the same grid.
+`distance` is from the ion center to the electrode plane in Å, or `None` for bulk solution.
+The defaults are the manuscript's conditions: a grounded metal (`image_coefficient=-1`),
+`temperature=300` K, and a 200 × 200 bispherical grid (`grid=200`). Both states of λ sit in
+the product cavity, so λ does not depend on the reactant radius.
+`reorg.terms` holds $\lambda_i=G_i^{\mathrm{P|R}}-G_i^{\mathrm{P}}$ for the translation, mixing,
+orientation, polarization, and field terms, which sum to `reorg.total`. `reorg.linear_total` is the
+linear-response value on the same grid.
 
 ### Example 2: Solvation free energies of the solvent states
 
 ```python
-reactant = system.equilibrium(fe3)                  # R, in the Fe3+ cavity
-product = system.equilibrium(fe2)                   # P
-frozen = system.nonequilibrium(fe2, frozen_at=fe3)  # P|R
+reactant = dscft.equilibrium(fe3, water, distance=5.0)                  # R, in the Fe3+ cavity
+product = dscft.equilibrium(fe2, water, distance=5.0)                   # P
+frozen = dscft.nonequilibrium(fe2, water, frozen_at=fe3, distance=5.0)  # P|R
 
-print(f"G(R) = {reactant.energy_kcal_mol:.2f} kcal/mol")
-print(reactant.energy_terms_kcal_mol)
-print(f"G(P|R) - G(P) = {frozen.energy_kcal_mol - product.energy_kcal_mol:.2f} kcal/mol")
+print(reactant.energy_kcal_mol, reactant.energy_terms_kcal_mol)
+print(frozen.energy_kcal_mol - product.energy_kcal_mol)  # equals reorg.total
 ```
 
 Each state is a `SolvationResult` with the total solvation free energy, its terms, and the local fields,
 permittivities, and compositions on the grid.
 
-### Example 3: Mixtures, distance, and bulk
-
-`replace` returns a copy of the system with any field changed:
+### Example 3: Mixtures, the electrode, and bulk
 
 ```python
 import numpy as np
 
-methanol = components.Solvent("meoh")
-mixture = system.replace(solvents=[water, methanol], volume_fractions=[0.3, 0.7])
+methanol = dscft.Solvent("meoh")
+mixture = dscft.Mixture({water: 0.3, methanol: 0.7})  # bulk volume fractions
 
 for d in [4.0, 6.0, 10.0]:
-    print(d, mixture.replace(distance=d).reorganization().total)
+    print(d, dscft.reorganization(fe3, fe2, mixture, distance=d).total)
 
-bulk = system.replace(distance=None)
-print(bulk.reorganization().total, bulk.linear_response())
+wall = dscft.reorganization(fe3, fe2, water, distance=5.0, image_coefficient=0.0)  # no image charge
+oxidation = dscft.reorganization(fe2, fe3, water, distance=5.0)                    # swap the ions
+bulk = dscft.reorganization(fe3, fe2, water, distance=None)
 
-print(system.saturation_radius())  # r_shell in Angstrom
+print(dscft.linear_response(fe3, fe2, water, distance=None))  # analytic linear response
+print(dscft.saturation_radius(fe3, fe2, water))               # r_shell in Angstrom
+print(water.permittivities(), mixture.permittivities())       # bulk (eps_inf, eps_s)
 
-curves = system.free_energy_curves(np.linspace(-0.5, 1.5, 21))
-print(curves.G_R, curves.G_P)
+curves = dscft.free_energy_curves(fe3, fe2, water, np.linspace(-0.5, 1.5, 21), distance=5.0)
 ```
 
-### Example 4: Visualize local fields
+### Example 4: Plot local fields
 
 ```python
 from electrode_DSCFT import plotting
 
-result = mixture.equilibrium(fe3)
-
-fig = plotting.plot_fields(
-    result,
-    result.fields["eps_eq"],
-    title="Static Dielectric Constant",
-    colorbar_label=r"$\varepsilon$",
-    show_image_charge=True,
-)
-fig.savefig("dielectric_constant.png", dpi=300, bbox_inches="tight")
-
-fig2 = plotting.plot_dielectric_anisotropy(result, show_field_direction=True)
-fig2.savefig("dielectric_anisotropy.png", dpi=300, bbox_inches="tight")
-
-# Plot all, one, or a selected subset of local volume fractions
-vf_all = plotting.plot_volume_fractions(result)
-vf_water = plotting.plot_volume_fractions(
-    result, result.volume_fractions("water"), show_field_direction=True
-)
-vf_subset = plotting.plot_volume_fractions(
-    result, result.volume_fractions(["water", "meoh"])
-)
+result = dscft.equilibrium(fe3, mixture, distance=5.0)
+plotting.plot_fields(result, result.fields["eps_eq"], colorbar_label=r"$\varepsilon$").savefig("eps.png")
+plotting.plot_dielectric_anisotropy(result).savefig("anisotropy.png")
+plotting.plot_volume_fractions(result).savefig("volume_fractions.png")  # one panel per solvent
 ```
 
-## Available Components
+## Components
 
-### View available solvents and ions
-
-```python
-from electrode_DSCFT import components
-
-# List all available solvents
-components.print_available_solvents(include_details=True)
-
-# List all available ions
-components.print_available_ions(include_details=True)
-```
-
-**Current library includes:**
-
-- **Solvents**: water, methanol (meoh), DMSO (dmso), acetonitrile (mecn), 2-propanol, pyridine
-- **Ions**: Ag⁺, Li⁰, Li⁺, Fe²⁺, Fe³⁺, Am³⁺, Am⁴⁺ (including hydrated variants)
-
-### Create custom components
+`components.print_available_solvents()` and `components.print_available_ions()` list the library:
+water, methanol (`meoh`), DMSO (`dmso`), acetonitrile (`mecn`), 2-propanol, and pyridine; Ag⁺, Li⁰,
+Li⁺, Fe²⁺, Fe³⁺, Am³⁺, and Am⁴⁺, including hydrated variants. Custom components:
 
 ```python
-from electrode_DSCFT import components
-
-# Custom solvent
-custom_solvent = components.Solvent(
-    name="my_solvent",
-    dipole_moment=2.5,      # Debye
-    molecular_volume=50.0,  # Angstrom^3
-    polarizability=3.0      # Angstrom^3
-)
-
-# Custom ion
-custom_ion = components.Ion(
-    name="my_ion",
-    charge=2,      # Elementary charges
-    radius=1.5     # Angstroms
-)
+custom_solvent = dscft.Solvent(name="my_solvent", dipole_moment=2.5, molecular_volume=50.0, polarizability=3.0)  # D, A^3, A^3
+model_liquid = dscft.Solvent.from_permittivities(eps_inf=1.8, eps_s=8.0, dipole_density=0.06)  # mu/v in D/A^3
+custom_ion = dscft.Ion(name="my_ion", charge=2, radius=1.5)  # e, A
 ```
 
 ## Documentation
 
-### The `System` API
+Every function takes the ions first, then the solvent (a `Solvent` or a `Mixture`), then
+keyword settings: `distance` (required; `None` for bulk), `image_coefficient` (κ_im: -1 for a
+grounded metal, 0 for a wall without an image), `temperature`, and `grid`.
 
-A `System` holds the solvents, their bulk volume fractions, the reactant and product
-ions, the distance to the electrode, the image-charge factor, the temperature, and the grid.
-
-- `system.equilibrium(ion)` and `system.nonequilibrium(ion, frozen_at=...)` return the
-  solvent states R, P, and P|R as `SolvationResult`s, with local fields, permittivities,
-  compositions, `node_volumes`, `alignment(solvent)`, and `surface_average(solvent)`.
-- `system.reorganization()` returns a `Reorganization` with the total and its signed
-  terms, both states (`frozen` is P|R, `product` is P), the contribution of every
-  grid node, the linear-response partner on the same grid, and `shell_profile()` /
-  `linear_shell_profile()` for d(lambda)/dr around the ion.
-- `system.free_energy_curves(zeta)` gives the diabatic curves G_R and G_P,
-  `system.saturation_radius()` the radius of the saturated shell, and
-  `system.linear_response()` the analytic linear-response lambda.
-- `system.replace(...)` changes any field (distance, composition, ions, grid), and
-  `system.reversed()` swaps reactant and product.
-- With `cavity="product"` (default), both states use the product cavity when the radii
-  differ; `cavity="per_state"` keeps the frozen solvent's cavity, as in Zhuang and Wang.
-
-### Functional drivers
-
-- `calculate_equilibrium_fields()` - Compute equilibrium solvation fields and free energy
-- `calculate_nonequilibrium_fields()` - Compute non-equilibrium fields for electron transfer
-- `calculate_reorganization_energy()` - Calculate reorganization energy (λ = G(P|R) - G(P))
-- `calculate_g_curves()` - Generate free energy curves along reaction coordinate
+- `reorganization(reactant, product, solvent, distance=...)` returns a `Reorganization`: the total
+  and its terms, both states (`frozen` is P|R, `product` is P), each grid node's contribution and its
+  linear-response partner, and `shell_profile()` for d(lambda)/dr around the ion.
+- `equilibrium(ion, solvent, distance=...)` and `nonequilibrium(ion, solvent, frozen_at=..., distance=...)`
+  return the states R, P, and P|R as `SolvationResult`s.
+- `free_energy_curves(reactant, product, solvent, zeta, distance=...)` gives the diabatic curves
+  G_R and G_P, each in its own ion's cavity.
+- `saturation_radius(reactant, product, solvent)` gives the radius of the saturated shell in bulk.
+- `linear_response(reactant, product, solvent, distance=...)` gives the analytic linear-response lambda.
+- `cavity="product"` (default) puts P|R and P in the product cavity when the radii differ;
+  `cavity="per_state"` keeps the frozen solvent's cavity, as in Zhuang and Wang.
 
 ## Testing
-
-### Unit tests
-
-Run the test suite:
 
 ```bash
 uv run --locked python -m pytest
 ```
 
-To run only the surface-reference checks:
-
-```bash
-uv run --locked python -m pytest tests/test_physics.py -k surface
-```
-
 ## License
 
 This code is released under the MIT License; see [LICENSE](LICENSE).
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit issues or pull requests.
 
 ## Contact
 

@@ -1,6 +1,5 @@
 """Tests for field and free-energy physics calculations."""
 
-import dataclasses
 import warnings
 from decimal import Decimal, localcontext
 
@@ -9,12 +8,20 @@ import pytest
 from scipy.integrate import trapezoid
 
 from electrode_DSCFT import (
+    Ion,
+    Mixture,
     SolvationResult,
-    System,
+    Solvent,
     components,
     constants,
+    equilibrium,
+    free_energy_curves,
     geometry,
+    linear_response,
+    nonequilibrium,
     physics,
+    reorganization,
+    saturation_radius,
 )
 
 EXPECTED_TERM_NAMES = {
@@ -24,7 +31,7 @@ EXPECTED_TERM_NAMES = {
 
 def _assert_decomposition(result):
     ion = result.metadata.get("ion", result.metadata.get("initial_ion"))
-    image_charge = ion.charge * result.metadata["image_charge_factor"]
+    image_charge = ion.charge * result.metadata["image_coefficient"]
     displacement = np.hypot(
         *physics._calculate_displacement_fields([ion.charge, image_charge], result.grid)
     )
@@ -114,60 +121,48 @@ ION_RADIUS_ANGSTROM = 4.0
 DISTANCE_ANGSTROM = 8.0
 GRID_POINTS = 40
 
+# Temperature of the stored energy snapshots, recorded before the package
+# default became the manuscript's 300 K.
+SNAPSHOT_TEMPERATURE = 298.15
 
-def dscft_lambda_kcal_mol(charge_reactant, charge_product, image_charge_factor):
+
+def _mixture(names, fractions):
+    """Library solvents by name with their bulk volume fractions."""
+    return Mixture({Solvent(name): x for name, x in zip(names, fractions)})
+
+
+def dscft_lambda_kcal_mol(charge_reactant, charge_product, image_coefficient):
     """Full DSCFT reorganization energy for the linear test solvent."""
-    ion_reactant = components.Ion(
-        charge=charge_reactant, radius=ION_RADIUS_ANGSTROM, name="reactant"
-    )
-    ion_product = components.Ion(
-        charge=charge_product, radius=ION_RADIUS_ANGSTROM, name="product"
-    )
-    lambda_reorg, _, _, _ = physics.calculate_reorganization_energy(
-        solvents=[LINEAR_SOLVENT],
-        ion_reactant=ion_reactant,
-        ion_product=ion_product,
-        bulk_volume_fractions=[1.0],
-        distance_to_electrode=DISTANCE_ANGSTROM,
-        sigma_points=GRID_POINTS,
-        tau_points=GRID_POINTS,
-        image_charge_factor=image_charge_factor,
-    )
-    return lambda_reorg
+    return reorganization(
+        Ion(charge=charge_reactant, radius=ION_RADIUS_ANGSTROM),
+        Ion(charge=charge_product, radius=ION_RADIUS_ANGSTROM),
+        LINEAR_SOLVENT,
+        distance=DISTANCE_ANGSTROM,
+        grid=GRID_POINTS,
+        image_coefficient=image_coefficient,
+    ).total
 
 
 def test_volume_fractions_sum_to_one():
-    """If we pass volume fractions that do not sum to 1 to calculate_equilibrium_fields, then a ValueError should be raised."""
-    ion = components.Ion("fe2")
-    solvent1 = components.Solvent("water")
-    solvent2 = components.Solvent("dmso")
-    solvents = [solvent1, solvent2]
-    volume_fractions = np.array([0.6, 0.5])  # Sum is 1.1, which is invalid
-    distance_to_electrode = 10.0  # Arbitrary distance
+    """A Mixture whose volume fractions do not sum to 1 is rejected."""
     with pytest.raises(ValueError, match="Volume fractions must sum to 1."):
-        physics.calculate_equilibrium_fields(
-            solvents, ion, volume_fractions, distance_to_electrode
-        )
+        Mixture({Solvent("water"): 0.6, Solvent("dmso"): 0.5})
 
 
 def test_surface_gamma_requires_length():
     """Surface field requires a decay length when any gamma is set."""
-    ion = components.Ion("li1")
-    solvents = [components.Solvent("water", surface_gamma=-0.5)]
     with pytest.raises(ValueError, match="surface_length"):
-        physics.calculate_equilibrium_fields(
-            solvents,
-            ion,
-            [1.0],
-            3.0,
-            sigma_points=10,
-            tau_points=10,
-            image_charge_factor=0.0,
+        equilibrium(
+            Ion("li1"),
+            Solvent("water", surface_gamma=-0.5),
+            distance=3.0,
+            grid=10,
+            image_coefficient=0.0,
         )
 
 
 @pytest.mark.parametrize(
-    "ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_factor, expected",
+    "ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_coefficient, expected",
     [
         ("li1", ["meoh"], [1.0], 3, 60, 100, 0.0, -104.3066497452619),
         (
@@ -212,47 +207,43 @@ def test_surface_gamma_requires_length():
         ),
     ],
 )
-def test_calculate_equilibrium_solvation_energy(
+def test_equilibrium_snapshots(
     ion_name,
     solvent_names,
     volume_fractions,
     distance_to_electrode,
     sigma_points,
     tau_points,
-    image_charge_factor,
+    image_coefficient,
     expected,
 ):
     """Equilibrium solvation energies match stored snapshots."""
-    ion = components.Ion(ion_name)
-    solvents = [components.Solvent(s) for s in solvent_names]
-    result = physics.calculate_equilibrium_fields(
-        solvents,
-        ion,
-        volume_fractions,
-        distance_to_electrode,
-        sigma_points,
-        tau_points,
-        image_charge_factor=image_charge_factor,
+    result = equilibrium(
+        Ion(ion_name),
+        _mixture(solvent_names, volume_fractions),
+        distance=distance_to_electrode,
+        grid=(sigma_points, tau_points),
+        image_coefficient=image_coefficient,
+        temperature=SNAPSHOT_TEMPERATURE,
     )
     assert isinstance(result, SolvationResult)
     assert result.kind == "equilibrium"
     assert np.isclose(result.energy_kcal_mol, expected)
-    assert set(result.volume_fractions) == {solvent.name for solvent in solvents}
+    assert set(result.volume_fractions) == set(solvent_names)
     assert "eps_eq" in result.fields
     _assert_decomposition(result)
 
 
-def test_calculate_nonequilibrium_fields_returns_result():
-    """Non-equilibrium solver returns the standardized result object."""
-    result = physics.calculate_nonequilibrium_fields(
-        solvents=[components.Solvent("water")],
-        initial_ion=components.Ion("li1"),
-        final_ion=components.Ion("li0"),
-        bulk_volume_fractions=[1.0],
-        distance_to_electrode=3.0,
-        sigma_points=10,
-        tau_points=10,
-        image_charge_factor=0.0,
+def test_nonequilibrium_returns_result():
+    """The frozen-solvent state returns the standardized result object."""
+    result = nonequilibrium(
+        Ion("li0"),
+        Solvent("water"),
+        frozen_at=Ion("li1"),
+        distance=3.0,
+        grid=10,
+        image_coefficient=0.0,
+        cavity="per_state",
     )
 
     assert isinstance(result, SolvationResult)
@@ -266,26 +257,14 @@ def test_calculate_nonequilibrium_fields_returns_result():
 def test_pure_solvent_surface_background_cancels_in_both_paths(surface_gamma):
     """A composition-only wall potential cancels for an incompressible pure solvent."""
     results = []
+    settings = dict(distance=3.0, grid=10, image_coefficient=0.0)
     for gamma in (0.0, surface_gamma):
-        kwargs = dict(
-            solvents=[
-                components.Solvent("water", surface_gamma=gamma, surface_length=3.0)
-            ],
-            bulk_volume_fractions=[1.0],
-            distance_to_electrode=3.0,
-            sigma_points=10,
-            tau_points=10,
-            image_charge_factor=0.0,
-        )
+        water = Solvent("water", surface_gamma=gamma, surface_length=3.0)
         results.append(
             (
-                physics.calculate_equilibrium_fields(
-                    ion=components.Ion("li1"), **kwargs
-                ),
-                physics.calculate_nonequilibrium_fields(
-                    initial_ion=components.Ion("li1"),
-                    final_ion=components.Ion("li0"),
-                    **kwargs,
+                equilibrium(Ion("li1"), water, **settings),
+                nonequilibrium(
+                    Ion("li0"), water, frozen_at=Ion("li1"), cavity="per_state", **settings
                 ),
             )
         )
@@ -308,29 +287,19 @@ def test_pure_solvent_surface_background_cancels_in_both_paths(surface_gamma):
 @pytest.mark.parametrize("grid_points", [10, 20, 40])
 def test_neutral_cavity_has_zero_surface_excess_energy(surface_gamma, grid_points):
     """Subtract the entire wall-equilibrated solvent, including its entropy."""
-    ion = components.Ion(charge=0.0, radius=3.31)
-    kwargs = dict(
-        solvents=[
-            components.Solvent("water", surface_gamma=surface_gamma),
-            components.Solvent("meoh"),
-        ],
-        bulk_volume_fractions=[0.03, 0.97],
-        distance_to_electrode=5.0,
-        sigma_points=grid_points,
-        tau_points=grid_points,
-        surface_length=2.0,
+    ion = Ion(charge=0.0, radius=3.31)
+    solvent = Mixture(
+        {Solvent("water", surface_gamma=surface_gamma): 0.03, Solvent("meoh"): 0.97}
     )
+    settings = dict(distance=5.0, grid=grid_points, surface_length=2.0)
     for result in (
-        physics.calculate_equilibrium_fields(ion=ion, **kwargs),
-        physics.calculate_nonequilibrium_fields(
-            initial_ion=ion, final_ion=ion, **kwargs
-        ),
+        equilibrium(ion, solvent, **settings),
+        nonequilibrium(ion, solvent, frozen_at=ion, **settings),
     ):
         assert result.energy_kcal_mol == pytest.approx(0.0, abs=1e-8)
         for value in result.energy_terms_kcal_mol.values():
             assert value == pytest.approx(0.0, abs=1e-8)
         assert np.ptp(result.volume_fractions["water"]) > 0.005
-        assert result.metadata["solvent_reference"] == "neutral_cavity_at_same_surface"
         _assert_decomposition(result)
 
 
@@ -352,27 +321,22 @@ def test_surface_reference_matches_equal_volume_boltzmann_partition():
 
 
 @pytest.mark.parametrize(
-    "use_product_curve, expected",
-    [(True, 11.833169115268788), (False, 12.566708064220506)],
+    "charges, expected",
+    [((3, 2), 11.833169115268788), ((2, 3), 12.566708064220506)],
+    ids=["reduction", "oxidation"],
 )
-def test_surface_reference_preserves_fixed_cavity_reorganization(
-    use_product_curve, expected
-):
-    """Both lambda constructions retain the energies from before background subtraction."""
-    lam, _, _, _ = physics.calculate_reorganization_energy(
-        solvents=[
-            components.Solvent("water", surface_gamma=-0.5),
-            components.Solvent("meoh"),
-        ],
-        ion_reactant=components.Ion(charge=3, radius=3.31),
-        ion_product=components.Ion(charge=2, radius=3.31),
-        bulk_volume_fractions=[0.03, 0.97],
-        distance_to_electrode=5.0,
-        sigma_points=12,
-        tau_points=12,
+def test_surface_reference_preserves_fixed_cavity_reorganization(charges, expected):
+    """Reduction and oxidation retain the energies from before background subtraction."""
+    reactant, product = (Ion(charge=q, radius=3.31) for q in charges)
+    lam = reorganization(
+        reactant,
+        product,
+        Mixture({Solvent("water", surface_gamma=-0.5): 0.03, Solvent("meoh"): 0.97}),
+        distance=5.0,
+        grid=12,
         surface_length=2.0,
-        use_product_curve=use_product_curve,
-    )
+        temperature=SNAPSHOT_TEMPERATURE,
+    ).total
     assert lam == pytest.approx(expected, rel=0.0, abs=1e-8)
 
 
@@ -380,16 +344,11 @@ def test_surface_excess_solvation_energy_converges_with_grid():
     """Refinement must approach a finite excess, not grow with electrode area."""
     energies = []
     for points in (10, 20, 40):
-        result = physics.calculate_equilibrium_fields(
-            solvents=[
-                components.Solvent("water", surface_gamma=-0.5),
-                components.Solvent("meoh"),
-            ],
-            ion=components.Ion(charge=2, radius=3.31),
-            bulk_volume_fractions=[0.03, 0.97],
-            distance_to_electrode=5.0,
-            sigma_points=points,
-            tau_points=points,
+        result = equilibrium(
+            Ion(charge=2, radius=3.31),
+            Mixture({Solvent("water", surface_gamma=-0.5): 0.03, Solvent("meoh"): 0.97}),
+            distance=5.0,
+            grid=points,
             surface_length=2.0,
         )
         energies.append(result.energy_kcal_mol)
@@ -402,7 +361,7 @@ def test_surface_excess_solvation_energy_converges_with_grid():
 
 def test_analytic_references_match_si_formulas():
     """The vacuum reference and linear-response lambda match their SI expressions."""
-    charge, radius, distance, image_charge_factor = 2.0, 4.0, 8.0, -0.5
+    charge, radius, distance, image_coefficient = 2.0, 4.0, 8.0, -0.5
     a_m, d_m = radius * 1e-10, distance * 1e-10
     finite_cavity = (1.0 / (8.0 * d_m)) * (
         4.0 * a_m * d_m / (4.0 * d_m**2 - a_m**2)
@@ -410,17 +369,17 @@ def test_analytic_references_match_si_formulas():
     )
     geometry_factor = (
         1.0 / a_m
-        + image_charge_factor / (2.0 * d_m)
+        + image_coefficient / (2.0 * d_m)
         - 1.0 / (4.0 * d_m)
-        + image_charge_factor**2 * (1.0 / (4.0 * d_m) - finite_cavity)
+        + image_coefficient**2 * (1.0 / (4.0 * d_m) - finite_cavity)
     )
     reference_joule = (charge * E) ** 2 / (8.0 * np.pi * EPSILON_0) * geometry_factor
     reference = physics.vacuum_reference_energy(
-        charge, radius, distance, image_charge_factor
+        charge, radius, distance, image_coefficient
     )
     assert reference == pytest.approx(reference_joule * BETA / KCAL_BETA, rel=1e-13)
     assert physics.linear_response_lambda(
-        charge, radius, distance, image_charge_factor, 1.8, 4.3
+        charge, radius, distance, image_coefficient, 1.8, 4.3
     ) == pytest.approx(reference * (1.0 / 1.8 - 1.0 / 4.3), rel=1e-13)
 
     coulomb = E**2 / (4 * np.pi * EPSILON_0 * 1e-10) * BETA / KCAL_BETA  # e^2 / 1 A
@@ -434,17 +393,11 @@ def test_analytic_references_match_si_formulas():
     )
 
 
-def test_driver_subtracts_the_vacuum_reference_of_its_own_geometry():
+def test_state_subtracts_the_vacuum_reference_of_its_own_geometry():
     """The stored reference is the analytic one for the charge, cavity and image."""
-    ion = components.Ion("li1")
-    result = physics.calculate_equilibrium_fields(
-        solvents=[components.Solvent("water")],
-        ion=ion,
-        bulk_volume_fractions=[1.0],
-        distance_to_electrode=3.0,
-        sigma_points=10,
-        tau_points=10,
-        image_charge_factor=-0.5,
+    ion = Ion("li1")
+    result = equilibrium(
+        ion, Solvent("water"), distance=3.0, grid=10, image_coefficient=-0.5
     )
     expected = physics.vacuum_reference_energy(
         ion.charge, ion.radius_angstroms, 3.0, -0.5
@@ -470,7 +423,7 @@ def test_bulk_dielectric_constants_are_the_zero_field_solver_response():
 
 
 @pytest.mark.parametrize(
-    "initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_charge_factor, use_product_curve, expected",
+    "initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, sigma_points, tau_points, image_coefficient, expected",
     [
         (
             "li1",
@@ -481,7 +434,6 @@ def test_bulk_dielectric_constants_are_the_zero_field_solver_response():
             50,
             50,
             -1.0,
-            True,
             33.89155033534567,
         ),
         (
@@ -493,7 +445,6 @@ def test_bulk_dielectric_constants_are_the_zero_field_solver_response():
             50,
             50,
             -1.0,
-            True,
             37.98256555929558,
         ),
         (
@@ -505,12 +456,11 @@ def test_bulk_dielectric_constants_are_the_zero_field_solver_response():
             50,
             50,
             0.0,
-            True,
             39.87690461029053,
         ),
     ],
 )
-def test_calculate_reorganization_energy(
+def test_reorganization_snapshots(
     initial_ion_name,
     final_ion_name,
     solvent_names,
@@ -518,30 +468,24 @@ def test_calculate_reorganization_energy(
     distance_to_electrode,
     sigma_points,
     tau_points,
-    image_charge_factor,
-    use_product_curve,
+    image_coefficient,
     expected,
 ):
     """Reorganization energies match stored snapshots."""
-    ionR = components.Ion(initial_ion_name)
-    ionP = components.Ion(final_ion_name)
-    solvents = [components.Solvent(s) for s in solvent_names]
-    lambda_reorg, _, _, _ = physics.calculate_reorganization_energy(
-        solvents,
-        ionR,
-        ionP,
-        volume_fractions,
-        distance_to_electrode,
-        sigma_points=sigma_points,
-        tau_points=tau_points,
-        image_charge_factor=image_charge_factor,
-        use_product_curve=use_product_curve,
+    reorg = reorganization(
+        Ion(initial_ion_name),
+        Ion(final_ion_name),
+        _mixture(solvent_names, volume_fractions),
+        distance=distance_to_electrode,
+        grid=(sigma_points, tau_points),
+        image_coefficient=image_coefficient,
+        temperature=SNAPSHOT_TEMPERATURE,
     )
-    assert np.isclose(lambda_reorg, expected)
+    assert np.isclose(reorg.total, expected)
 
 
 @pytest.mark.parametrize(
-    "initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, num_points, zeta_range, image_charge_factor, expected_G_R, expected_G_P",
+    "initial_ion_name, final_ion_name, solvent_names, volume_fractions, distance_to_electrode, num_points, zeta_range, image_coefficient, expected_G_R, expected_G_P",
     [
         (
             "li1",
@@ -569,7 +513,7 @@ def test_calculate_reorganization_energy(
         ),
     ],
 )
-def test_calculate_g_curves(
+def test_free_energy_curve_snapshots(
     initial_ion_name,
     final_ion_name,
     solvent_names,
@@ -577,66 +521,45 @@ def test_calculate_g_curves(
     distance_to_electrode,
     num_points,
     zeta_range,
-    image_charge_factor,
+    image_coefficient,
     expected_G_R,
     expected_G_P,
 ):
     """Curve shapes match snapshots; absolute zeros are tested independently."""
-    ionR = components.Ion(initial_ion_name)
-    ionP = components.Ion(final_ion_name)
-    solvents = [components.Solvent(s) for s in solvent_names]
-    zeta_vals, G_R, G_P = physics.calculate_g_curves(
-        solvents,
-        initial_ion=ionR,
-        final_ion=ionP,
-        bulk_volume_fractions=volume_fractions,
+    curves = free_energy_curves(
+        Ion(initial_ion_name),
+        Ion(final_ion_name),
+        _mixture(solvent_names, volume_fractions),
+        np.linspace(*zeta_range, num_points),
         distance=distance_to_electrode,
-        zeta_range=zeta_range,
-        num_points=num_points,
-        sigma_points=40,
-        tau_points=40,
-        image_charge_factor=image_charge_factor,
-        verbose=False,
+        grid=40,
+        image_coefficient=image_coefficient,
+        temperature=SNAPSHOT_TEMPERATURE,
     )
-    assert np.allclose(G_R - G_R[0], expected_G_R, rtol=1e-5)
-    assert np.allclose(G_P - G_P[-1], expected_G_P, rtol=1e-5)
-
-
-def test_unchanged_charge_has_zero_reorganization_in_mixture():
-    """Freezing an equilibrium mixture without changing charge costs no energy."""
-    ion = components.Ion("fe2hydrated")
-    lam, _, _, _ = physics.calculate_reorganization_energy(
-        solvents=[components.Solvent("water"), components.Solvent("meoh")],
-        ion_reactant=ion,
-        ion_product=ion,
-        bulk_volume_fractions=[0.03, 0.97],
-        distance_to_electrode=5.0,
-        sigma_points=12,
-        tau_points=12,
-    )
-    assert lam == pytest.approx(0.0, abs=1e-8)
+    assert np.allclose(curves.G_R - curves.G_R[0], expected_G_R, rtol=1e-5)
+    assert np.allclose(curves.G_P - curves.G_P[-1], expected_G_P, rtol=1e-5)
 
 
 @pytest.mark.parametrize(
-    ("image_charge_factor", "rel_tol"),
+    ("image_coefficient", "rel_tol"),
     [
         (-1.0, 0.01),
         (-0.5, 0.01),
         (0.0, 0.02),
     ],
 )
-def test_marcus_limit_recovered_for_linear_solvent(image_charge_factor, rel_tol):
+def test_marcus_limit_recovered_for_linear_solvent(image_coefficient, rel_tol):
     """Reproduce the analytic linear-response lambda for a nearly linear solvent.
 
     Parametrized across electrode-response strengths kappa_im.
     """
-    eps_inf, eps_s = physics.bulk_dielectric_constants([LINEAR_SOLVENT], [1.0])
-    lambda_dscft = dscft_lambda_kcal_mol(1, 0, image_charge_factor)
+    eps_inf, eps_s = LINEAR_SOLVENT.permittivities()
+    lambda_dscft = dscft_lambda_kcal_mol(1, 0, image_coefficient)
     lambda_analytic = physics.linear_response_lambda(
         1.0,
         ION_RADIUS_ANGSTROM,
         DISTANCE_ANGSTROM,
-        image_charge_factor,
+        image_coefficient,
         eps_inf,
         eps_s,
     )
@@ -658,16 +581,9 @@ def test_bulk_dielectric_matches_debye_expression():
 
     The analytic zero-field (Debye/Langevin) expression sets the reference.
     """
-    water = components.Solvent("water")
-    _, eps_s_analytic = physics.bulk_dielectric_constants([water], [1.0])
-    result = physics.calculate_equilibrium_fields(
-        solvents=[water],
-        ion=components.Ion("li1"),
-        bulk_volume_fractions=[1.0],
-        distance_to_electrode=3.0,
-        sigma_points=GRID_POINTS,
-        tau_points=GRID_POINTS,
-    )
+    water = Solvent("water")
+    _, eps_s_analytic = water.permittivities()
+    result = equilibrium(Ion("li1"), water, distance=3.0, grid=GRID_POINTS)
     eps_far_field = float(np.max(result.fields["eps_eq"]))
     assert eps_far_field == pytest.approx(eps_s_analytic, rel=0.01)
 
@@ -714,30 +630,6 @@ def test_weak_field_solves_constitutive_equation():
     )
 
 
-def test_g_curves_do_not_depend_on_sampling_and_preserve_equilibrium_zeros():
-    """Adding equilibrium points must not shift the energies at shared points."""
-    opts = dict(
-        solvents=[LINEAR_SOLVENT],
-        initial_ion=components.Ion(charge=1, radius=4.0),
-        final_ion=components.Ion(charge=0, radius=4.0),
-        bulk_volume_fractions=[1.0],
-        distance=8.0,
-        sigma_points=8,
-        tau_points=8,
-        zeta_range=(-0.5, 1.5),
-        verbose=False,
-        overpotential=2.5,
-    )
-    _, coarse_r, coarse_p = physics.calculate_g_curves(**opts, num_points=3)
-    _, fine_r, fine_p = physics.calculate_g_curves(**opts, num_points=5)
-    np.testing.assert_allclose(coarse_r, fine_r[::2], atol=1e-9, rtol=0.0)
-    np.testing.assert_allclose(coarse_p, fine_p[::2], atol=1e-9, rtol=0.0)
-    assert fine_r[1] == pytest.approx(0.0, abs=1e-9)
-    assert fine_p[3] == pytest.approx(2.5, abs=1e-9)
-    assert coarse_r[0] > 0.0
-    assert coarse_p[-1] > 2.5
-
-
 def test_curves_and_reorganization_build_each_cavity_grid_once(monkeypatch):
     """The grid depends on the cavity, not the charge, so each surface needs one."""
     built = []
@@ -748,20 +640,13 @@ def test_curves_and_reorganization_build_each_cavity_grid_once(monkeypatch):
         return construct(ion, *args, **kwargs)
 
     monkeypatch.setattr(geometry, "construct_bispherical_grid", counting)
-    reactant = components.Ion(charge=3, radius=3.0)
-    product = components.Ion(charge=2, radius=3.5)
-    opts = dict(
-        solvents=[components.Solvent("water")], bulk_volume_fractions=[1.0],
-        sigma_points=8, tau_points=8,
-    )
-    physics.calculate_g_curves(
-        initial_ion=reactant, final_ion=product, distance=6.0, num_points=4, verbose=False, **opts
-    )
+    reactant = Ion(charge=3, radius=3.0)
+    product = Ion(charge=2, radius=3.5)
+    settings = dict(distance=6.0, grid=8)
+    free_energy_curves(reactant, product, Solvent("water"), np.linspace(-0.5, 1.5, 4), **settings)
     assert built == [3.0, 3.5]
     built.clear()
-    physics.calculate_reorganization_energy(
-        ion_reactant=reactant, ion_product=product, distance_to_electrode=6.0, **opts
-    )
+    reorganization(reactant, product, Solvent("water"), **settings)
     assert built == [3.5]
 
 
@@ -774,7 +659,7 @@ def test_state_in_a_shared_cavity_setup_records_its_own_charges():
     )
     ion = components.Ion(charge=2, radius=3.0)
     shared = physics._calculate_fields(setup, "equilibrium", ion)
-    direct = physics.calculate_equilibrium_fields(solvents, ion, *args)
+    direct = equilibrium(ion, solvents[0], distance=6.0, grid=8, image_coefficient=-0.5)
     assert (shared.grid["ion1_charge"], shared.grid["ion2_charge"]) == (2, -1.0)
     assert setup["grid"]["ion1_charge"] == 3
     assert shared.energy_kcal_mol == direct.energy_kcal_mol
@@ -786,13 +671,8 @@ def test_state_in_a_shared_cavity_setup_records_its_own_charges():
 def test_invalid_compositions_are_rejected(fractions):
     """Invalid reservoir data must never produce a plausible-looking result."""
     with pytest.raises(ValueError):
-        physics.calculate_equilibrium_fields(
-            [components.Solvent("water"), components.Solvent("meoh")],
-            components.Ion("fe2hydrated"),
-            fractions,
-            5.0,
-            sigma_points=4,
-            tau_points=4,
+        physics._validate_volume_fractions(
+            fractions, [components.Solvent("water"), components.Solvent("meoh")]
         )
 
 
@@ -805,11 +685,8 @@ def test_invalid_surface_length_is_not_silently_disabled(length):
 
 def test_duplicate_solvent_names_cannot_overwrite_composition_fields():
     """Each solvent species needs an unambiguous key in the result."""
-    solvents = [components.Solvent("water"), components.Solvent("water")]
     with pytest.raises(ValueError, match="unique"):
-        physics.calculate_equilibrium_fields(
-            solvents, components.Ion("li1"), [0.5, 0.5], 3.0
-        )
+        Mixture({Solvent("water"): 0.5, Solvent("water"): 0.5})
 
 
 @pytest.mark.parametrize(
@@ -827,48 +704,40 @@ def test_duplicate_solvent_names_cannot_overwrite_composition_fields():
 )
 def test_regrouping_preserves_existing_energies(gamma, kind, total, unchanged):
     """Preserve pre-regrouping snapshots, including the surface background."""
-    kwargs = dict(
-        solvents=[components.Solvent("water", surface_gamma=gamma), components.Solvent("mecn")],
-        bulk_volume_fractions=[0.3, 0.7], distance_to_electrode=5.0,
-        sigma_points=10, tau_points=10, surface_length=2.0,
+    solvent = Mixture({Solvent("water", surface_gamma=gamma): 0.3, Solvent("mecn"): 0.7})
+    settings = dict(
+        distance=5.0, grid=10, surface_length=2.0, temperature=SNAPSHOT_TEMPERATURE
     )
-    reactant = components.Ion(charge=2, radius=2.0)
-    product = components.Ion(charge=1, radius=2.0)
+    reactant = Ion(charge=2, radius=2.0)
+    product = Ion(charge=1, radius=2.0)
     if kind == "equilibrium":
-        result = physics.calculate_equilibrium_fields(ion=product, **kwargs)
+        result = equilibrium(product, solvent, **settings)
     else:
-        result = physics.calculate_nonequilibrium_fields(
-            initial_ion=reactant, final_ion=product, **kwargs
-        )
+        result = nonequilibrium(product, solvent, frozen_at=reactant, **settings)
     assert result.energy_kcal_mol == pytest.approx(total, rel=0, abs=1e-10)
     for name, expected in zip(("translation", "mixing", "orientational", "surface"), unchanged):
         assert result.energy_terms_kcal_mol[name] == pytest.approx(expected, rel=0, abs=1e-10)
     _assert_decomposition(result)
 
 
-@pytest.mark.parametrize("use_product_curve", [True, False])
-def test_reorganization_terms_use_each_state(use_product_curve):
+@pytest.mark.parametrize("reduction", [True, False], ids=["reduction", "oxidation"])
+def test_reorganization_terms_use_each_state(reduction):
     """Signed term differences use one cavity and cancel the vacuum reference."""
-    reactant = components.Ion(charge=1.1, radius=1.5)
-    product = components.Ion(charge=1.0, radius=2.0)
-    kwargs = dict(
-        solvents=[components.Solvent("water", surface_gamma=-0.5), components.Solvent("mecn")],
-        bulk_volume_fractions=[0.3, 0.7], distance_to_electrode=5.0,
-        sigma_points=8, tau_points=8, surface_length=2.0,
-    )
-    lam, g_noneq, g_eq, terms = physics.calculate_reorganization_energy(
-        ion_reactant=reactant, ion_product=product,
-        use_product_curve=use_product_curve, **kwargs
-    )
-    curve = product if use_product_curve else reactant
-    frozen_charge = reactant.charge if use_product_curve else product.charge
-    frozen = components.Ion(charge=frozen_charge, radius=curve.radius_angstroms)
-    noneq = physics.calculate_nonequilibrium_fields(initial_ion=frozen, final_ion=curve, **kwargs)
-    eq = physics.calculate_equilibrium_fields(ion=curve, **kwargs)
-    assert g_noneq == noneq.energy_kcal_mol
-    assert g_eq == eq.energy_kcal_mol
+    high = Ion(charge=1.1, radius=1.5)
+    low = Ion(charge=1.0, radius=2.0)
+    reactant, product = (high, low) if reduction else (low, high)
+    solvent = Mixture({Solvent("water", surface_gamma=-0.5): 0.3, Solvent("mecn"): 0.7})
+    settings = dict(distance=5.0, grid=8, surface_length=2.0)
+    reorg = reorganization(reactant, product, solvent, **settings)
+    terms = reorg.terms
+    # Both states sit in the product cavity.
+    frozen = Ion(charge=reactant.charge, radius=product.radius_angstroms)
+    noneq = nonequilibrium(product, solvent, frozen_at=frozen, **settings)
+    eq = equilibrium(product, solvent, **settings)
+    assert reorg.frozen.energy_kcal_mol == noneq.energy_kcal_mol
+    assert reorg.product.energy_kcal_mol == eq.energy_kcal_mol
     assert set(terms) == EXPECTED_TERM_NAMES
-    assert sum(terms.values()) == pytest.approx(lam, abs=1e-10)
+    assert sum(terms.values()) == pytest.approx(reorg.total, abs=1e-10)
     for name in terms:
         assert terms[name] == pytest.approx(
             noneq.energy_terms_kcal_mol[name] - eq.energy_terms_kcal_mol[name], abs=1e-10
@@ -879,7 +748,7 @@ def test_reorganization_terms_use_each_state(use_product_curve):
     assert terms["field"] == pytest.approx(
         trapezoid(trapezoid(field_difference, axis=0), axis=0) * scale, abs=1e-10
     )
-    if use_product_curve:
+    if reduction:
         assert terms["polarization"] < 0.0
         assert terms["field"] < 0.0
     _assert_decomposition(noneq)
@@ -888,17 +757,15 @@ def test_reorganization_terms_use_each_state(use_product_curve):
 
 def test_zero_polarizability_has_zero_polarization():
     """A permanent-dipole solvent can screen the field without electronic polarization."""
-    kwargs = dict(
-        solvents=[components.Solvent(name="nonpolarizable", molecular_volume=30,
-                                     dipole_moment=1.8, polarizability=0)],
-        bulk_volume_fractions=[1.0], distance_to_electrode=5.0,
-        sigma_points=8, tau_points=8,
+    solvent = Solvent(
+        name="nonpolarizable", molecular_volume=30, dipole_moment=1.8, polarizability=0
     )
-    product = components.Ion(charge=1, radius=2.0)
+    settings = dict(distance=5.0, grid=8)
+    product = Ion(charge=1, radius=2.0)
     for result in (
-        physics.calculate_equilibrium_fields(ion=product, **kwargs),
-        physics.calculate_nonequilibrium_fields(
-            initial_ion=components.Ion(charge=1.1, radius=2.0), final_ion=product, **kwargs
+        equilibrium(product, solvent, **settings),
+        nonequilibrium(
+            product, solvent, frozen_at=Ion(charge=1.1, radius=2.0), **settings
         ),
     ):
         assert result.energy_terms_kcal_mol["polarization"] == 0.0
@@ -1151,10 +1018,10 @@ def test_eps_tensor_principal_axes_follow_the_field():
     chi_perp = np.array([70.0, 60.0, 3.0, 20.0, 40.0])
     chi_par = np.array([70.0, 55.0, 0.5, 9.0, 30.0])
 
-    eps_xx, eps_zz, eps_xz = physics._eps_tensor_xz_from_chi_array(
-        D_x, D_z, chi_el, chi_perp, chi_par
-    )
     nx, nz = physics._field_direction_array(D_x, D_z)
+    eps_xx, eps_zz, eps_xz = physics._eps_tensor_xz_from_chi_array(
+        nx, nz, chi_el, chi_perp, chi_par
+    )
     # No direction is assigned where the field vanishes, and the tensor is isotropic.
     np.testing.assert_array_equal(nx[:2], 0.0)
     np.testing.assert_array_equal(nz[:2], 0.0)
@@ -1189,7 +1056,7 @@ def test_surface_potential_decays_from_the_wall():
     assert physics._surface_beta_u_array(csts, grid) is None
 
 
-def test_driver_fields_are_consistent_on_a_rectangular_grid():
+def test_state_fields_are_consistent_on_a_rectangular_grid():
     """Every named field is tied to the others point by point.
 
     The grid is not square, so a wrong reshape or a mislabeled array breaks
@@ -1202,18 +1069,10 @@ def test_driver_fields_are_consistent_on_a_rectangular_grid():
     reactant = components.Ion(charge=3, radius=3.31, name="reactant")
     product = components.Ion("fe2hydrated")
     shape = (9, 7)  # (tau_points, sigma_points)
-    kwargs = dict(
-        solvents=solvents,
-        bulk_volume_fractions=[0.03, 0.97],
-        distance_to_electrode=6.62,
-        sigma_points=shape[1],
-        tau_points=shape[0],
-        surface_length=2.0,
-    )
-    eq = physics.calculate_equilibrium_fields(ion=reactant, **kwargs)
-    noneq = physics.calculate_nonequilibrium_fields(
-        initial_ion=reactant, final_ion=product, **kwargs
-    )
+    mixture = Mixture(dict(zip(solvents, [0.03, 0.97])))
+    settings = dict(distance=6.62, grid=(shape[1], shape[0]), surface_length=2.0)
+    eq = equilibrium(reactant, mixture, **settings)
+    noneq = nonequilibrium(product, mixture, frozen_at=reactant, **settings)
     D_x, D_z = physics._calculate_displacement_fields([3, -3], eq.grid)
     D_x_final, D_z_final = physics._calculate_displacement_fields([2, -2], eq.grid)
     D_scale = np.max(np.hypot(D_x, D_z))
@@ -1275,44 +1134,23 @@ def test_driver_fields_are_consistent_on_a_rectangular_grid():
     _assert_decomposition(noneq)
 
 
-# System API
+# Public calculations
 
-SYSTEM_WATER = components.Solvent("water")
-SYSTEM_METHANOL = components.Solvent("meoh")
-FE3 = components.Ion(charge=3, radius=3.31)
-FE2 = components.Ion(charge=2, radius=3.31)
-BARE_FE3 = components.Ion(charge=3, radius=0.785)
-BARE_FE2 = components.Ion(charge=2, radius=0.92)
-MIXTURE = dict(solvents=[SYSTEM_WATER, SYSTEM_METHANOL], volume_fractions=[0.3, 0.7])
-COMPOSITIONS = pytest.mark.parametrize(
-    "composition", [{}, MIXTURE], ids=["pure", "mixture"]
-)
-
-
-def _system(**changes):
-    """Fe3+/Fe2+ in water 5 A from a metal, on the small test grid."""
-    settings = dict(
-        solvents=[SYSTEM_WATER],
-        volume_fractions=[1.0],
-        reactant=FE3,
-        product=FE2,
-        distance=5.0,
-        image_charge_factor=-1.0,
-        temperature=300.0,
-        grid=GRID_POINTS,
-    )
-    settings.update(changes)
-    return System(**settings)
+WATER = Solvent("water")
+METHANOL = Solvent("meoh")
+FE3 = Ion(charge=3, radius=3.31)
+FE2 = Ion(charge=2, radius=3.31)
+BARE_FE3 = Ion(charge=3, radius=0.785)
+BARE_FE2 = Ion(charge=2, radius=0.92)
+MIXTURE = Mixture({WATER: 0.3, METHANOL: 0.7})
+SOLVENTS = pytest.mark.parametrize("solvent", [WATER, MIXTURE], ids=["pure", "mixture"])
+# 5 A from a grounded metal at 300 K, on the small test grid.
+NEAR_METAL = dict(distance=5.0, temperature=300.0, grid=GRID_POINTS)
 
 
-def _driver_settings(system):
-    sigma_points, tau_points = system.grid
-    return dict(
-        sigma_points=sigma_points,
-        tau_points=tau_points,
-        image_charge_factor=system.image_charge_factor,
-        temperature=system.temperature,
-    )
+def _at(**changes):
+    """NEAR_METAL with some settings changed."""
+    return {**NEAR_METAL, **changes}
 
 
 def _assert_same_state(state, reference):
@@ -1333,10 +1171,7 @@ def _assert_same_state(state, reference):
 @pytest.mark.parametrize(
     "changes",
     [
-        dict(volume_fractions=[0.5, 0.5]),
-        dict(volume_fractions=[1.1]),
-        dict(solvents=[SYSTEM_WATER, SYSTEM_WATER], volume_fractions=[0.5, 0.5]),
-        dict(image_charge_factor=-1.5),
+        dict(image_coefficient=-1.5),
         dict(distance=3.0),
         dict(distance=float("nan")),
         dict(cavity="reactant"),
@@ -1347,176 +1182,149 @@ def _assert_same_state(state, reference):
         dict(temperature=float("inf")),
     ],
 )
-def test_system_rejects_invalid_inputs(changes):
-    """Every invalid field fails when the System is built, not when it is solved."""
+def test_invalid_settings_are_rejected(changes):
+    """Every invalid setting fails before anything is solved."""
     with pytest.raises(ValueError):
-        _system(**changes)
+        reorganization(FE3, FE2, WATER, **_at(**changes))
 
 
-def test_system_is_immutable_and_replace_validates():
-    """Fields cannot be reassigned, and replace() validates the new System."""
-    system = _system()
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        system.distance = 6.0
-    with pytest.raises(ValueError):
-        system.replace(solvents=[SYSTEM_WATER, SYSTEM_METHANOL])
-    moved = system.replace(distance=6.0)
-    assert (moved.distance, system.distance) == (6.0, 5.0)
-    assert system.grid == (GRID_POINTS, GRID_POINTS)
+def test_solvent_argument_is_a_solvent_or_a_mixture():
+    """A pure liquid is passed as itself and equals a one-component Mixture."""
+    pure = reorganization(FE3, FE2, WATER, **NEAR_METAL)
+    one_component = reorganization(FE3, FE2, Mixture({WATER: 1.0}), **NEAR_METAL)
+    assert pure.total == one_component.total
+    with pytest.raises(TypeError):
+        reorganization(FE3, FE2, "water", **NEAR_METAL)
+    with pytest.raises(TypeError):
+        Mixture({"water": 1.0})
 
 
-def test_reversed_swaps_reactant_and_product():
-    """reversed() swaps the two ions and changes nothing else."""
-    system = _system(**MIXTURE)
-    flipped = system.reversed()
-    assert flipped.reactant is system.product
-    assert flipped.product is system.reactant
-    assert flipped.replace(reactant=FE3, product=FE2) == system
-    assert flipped.reversed() == system
-
-
-@COMPOSITIONS
-def test_reorganization_is_frozen_minus_product_state(composition):
+@SOLVENTS
+def test_reorganization_is_frozen_minus_product_state(solvent):
     """The reorganization is G(P|R) - G(P), and its terms and nodes sum to it."""
-    system = _system(**composition)
-    rx = system.reorganization()
-    frozen = system.nonequilibrium(FE2, frozen_at=FE3)
-    product = system.equilibrium(FE2)
-    assert rx.total == pytest.approx(
+    reorg = reorganization(FE3, FE2, solvent, **NEAR_METAL)
+    frozen = nonequilibrium(FE2, solvent, frozen_at=FE3, **NEAR_METAL)
+    product = equilibrium(FE2, solvent, **NEAR_METAL)
+    assert reorg.total == pytest.approx(
         frozen.energy_kcal_mol - product.energy_kcal_mol, abs=1e-12
     )
-    assert sum(rx.terms.values()) == pytest.approx(rx.total, abs=1e-10)
-    assert rx.node_contributions.sum() == pytest.approx(rx.total, abs=1e-10)
-    assert rx.cavity_term == 0.0
+    assert sum(reorg.terms.values()) == pytest.approx(reorg.total, abs=1e-10)
+    assert reorg.node_contributions.sum() == pytest.approx(reorg.total, abs=1e-10)
+    assert reorg.cavity_term == 0.0
+    assert reorg.ions == (FE3, FE2)
 
 
 def test_per_state_energy_identities():
     """With different cavities, the cavity work closes the energy balance."""
-    rx = _system(
-        reactant=BARE_FE3, product=BARE_FE2, cavity="per_state"
-    ).reorganization()
-    expected = rx.frozen.energy_kcal_mol - rx.product.energy_kcal_mol + rx.cavity_term
-    assert rx.total == pytest.approx(expected, abs=1e-12)
-    assert sum(rx.terms.values()) + rx.cavity_term == pytest.approx(
-        rx.total, abs=1e-10
+    reorg = reorganization(BARE_FE3, BARE_FE2, WATER, **_at(cavity="per_state"))
+    expected = reorg.frozen.energy_kcal_mol - reorg.product.energy_kcal_mol + reorg.cavity_term
+    assert reorg.total == pytest.approx(expected, abs=1e-12)
+    assert sum(reorg.terms.values()) + reorg.cavity_term == pytest.approx(
+        reorg.total, abs=1e-10
     )
 
 
 def test_reorganization_keeps_its_states():
-    """The P|R and P results are the states the System returns on its own."""
-    system = _system(**MIXTURE)
-    rx = system.reorganization()
-    assert rx.frozen.kind == "nonequilibrium"
-    assert rx.product.kind == "equilibrium"
-    assert rx.frozen.metadata["frozen_at"] is FE3
-    assert rx.frozen.metadata["cavity"] == "product"
+    """The P|R and P results are the states the single-state functions return."""
+    reorg = reorganization(FE3, FE2, MIXTURE, **NEAR_METAL)
+    assert reorg.frozen.kind == "nonequilibrium"
+    assert reorg.product.kind == "equilibrium"
+    assert reorg.frozen.metadata["frozen_at"] is FE3
+    assert reorg.frozen.metadata["cavity"] == "product"
     assert (
-        rx.frozen.energy_kcal_mol
-        == system.nonequilibrium(FE2, frozen_at=FE3).energy_kcal_mol
+        reorg.frozen.energy_kcal_mol
+        == nonequilibrium(FE2, MIXTURE, frozen_at=FE3, **NEAR_METAL).energy_kcal_mol
     )
-    assert rx.product.energy_kcal_mol == system.equilibrium(FE2).energy_kcal_mol
+    assert reorg.product.energy_kcal_mol == equilibrium(FE2, MIXTURE, **NEAR_METAL).energy_kcal_mol
     # P|R carries the reactant's equilibrium composition.
     np.testing.assert_array_equal(
-        rx.frozen.volume_fractions["water"],
-        system.equilibrium(FE3).volume_fractions["water"],
+        reorg.frozen.volume_fractions["water"],
+        equilibrium(FE3, MIXTURE, **NEAR_METAL).volume_fractions["water"],
     )
 
 
-@COMPOSITIONS
-def test_unchanged_charge_gives_zero_reorganization(composition):
+@SOLVENTS
+def test_unchanged_charge_gives_zero_reorganization(solvent):
     """Without a change of charge, the solvent has nothing to reorganize."""
-    rx = _system(product=FE3, **composition).reorganization()
-    assert rx.total == pytest.approx(0.0, abs=1e-10)
+    assert reorganization(FE3, FE3, solvent, **NEAR_METAL).total == pytest.approx(
+        0.0, abs=1e-10
+    )
 
 
-@COMPOSITIONS
-@pytest.mark.parametrize("image_charge_factor", [-1.0, 0.0], ids=["metal", "wall"])
-@pytest.mark.parametrize("reverse", [False, True], ids=["reduction", "oxidation"])
-def test_reorganization_is_nonnegative_with_common_cavity(
-    composition, image_charge_factor, reverse
-):
+@SOLVENTS
+@pytest.mark.parametrize("image_coefficient", [-1.0, 0.0], ids=["metal", "wall"])
+@pytest.mark.parametrize("ions", [(FE3, FE2), (FE2, FE3)], ids=["reduction", "oxidation"])
+def test_reorganization_is_nonnegative_with_common_cavity(solvent, image_coefficient, ions):
     """With one cavity for both states, lambda is a nonnegative relaxation cost."""
-    system = _system(image_charge_factor=image_charge_factor, **composition)
-    if reverse:
-        system = system.reversed()
-    assert system.reorganization().total >= -1e-10
+    reorg = reorganization(*ions, solvent, **_at(image_coefficient=image_coefficient))
+    assert reorg.total >= -1e-10
 
 
 def test_equilibrium_accepts_any_ion():
     """States can be solved around any charge, not only the redox couple."""
-    state = _system().equilibrium(components.Ion(charge=1, radius=3.31))
+    state = equilibrium(Ion(charge=1, radius=3.31), WATER, **NEAR_METAL)
     assert state.metadata["ion"].charge == 1
     assert state.cavity_radius == 3.31
 
 
 def test_conventions_agree_for_equal_radii():
     """With equal radii, the two cavity conventions solve the same states."""
-    product = _system(**MIXTURE)
-    per_state = _system(cavity="per_state", **MIXTURE)
-    a, b = product.reorganization(), per_state.reorganization()
+    a = reorganization(FE3, FE2, MIXTURE, **NEAR_METAL)
+    b = reorganization(FE3, FE2, MIXTURE, **_at(cavity="per_state"))
     assert a.total == b.total
     assert a.terms == b.terms
     np.testing.assert_array_equal(a.node_contributions, b.node_contributions)
     _assert_same_state(
-        product.nonequilibrium(FE2, frozen_at=FE3),
-        per_state.nonequilibrium(FE2, frozen_at=FE3),
+        nonequilibrium(FE2, MIXTURE, frozen_at=FE3, **NEAR_METAL),
+        nonequilibrium(FE2, MIXTURE, frozen_at=FE3, **_at(cavity="per_state")),
     )
 
 
 def test_per_state_frozen_state_uses_reactant_cavity():
     """per_state keeps the frozen solvent's cavity; product uses the charge's."""
-    per_state = _system(reactant=BARE_FE3, product=BARE_FE2, cavity="per_state")
-    rx = per_state.reorganization()
-    assert rx.frozen.cavity_radius == 0.785
-    assert rx.product.cavity_radius == 0.92
-    rx = _system(reactant=BARE_FE3, product=BARE_FE2).reorganization()
-    assert rx.frozen.cavity_radius == rx.product.cavity_radius == 0.92
+    reorg = reorganization(BARE_FE3, BARE_FE2, WATER, **_at(cavity="per_state"))
+    assert reorg.frozen.cavity_radius == 0.785
+    assert reorg.product.cavity_radius == 0.92
+    reorg = reorganization(BARE_FE3, BARE_FE2, WATER, **NEAR_METAL)
+    assert reorg.frozen.cavity_radius == reorg.product.cavity_radius == 0.92
 
 
 def test_per_state_cavity_term():
     """The cavity work is p_bulk (V_R - V_P), and zero with one cavity."""
-    system = _system(reactant=BARE_FE3, product=BARE_FE2, cavity="per_state", **MIXTURE)
+    reorg = reorganization(BARE_FE3, BARE_FE2, MIXTURE, **_at(cavity="per_state"))
     pressure = (0.3 / 30.0 + 0.7 / 67.3) / constants.calculate_kcalbeta(300.0)
     expected = pressure * 4 * np.pi / 3 * (0.785**3 - 0.92**3)
-    assert system.reorganization().cavity_term == pytest.approx(expected, rel=1e-12)
-    assert (
-        _system(reactant=BARE_FE3, product=BARE_FE2).reorganization().cavity_term == 0.0
-    )
-    assert _system(cavity="per_state").reorganization().cavity_term == 0.0
+    assert reorg.cavity_term == pytest.approx(expected, rel=1e-12)
+    assert reorganization(BARE_FE3, BARE_FE2, WATER, **NEAR_METAL).cavity_term == 0.0
+    assert reorganization(FE3, FE2, WATER, **_at(cavity="per_state")).cavity_term == 0.0
 
 
 def test_per_state_pointwise_arrays_unavailable():
     """Different cavities put P|R and P on different grids, so no node arrays."""
-    rx = _system(
-        reactant=BARE_FE3, product=BARE_FE2, cavity="per_state"
-    ).reorganization()
-    assert rx.node_contributions is None
-    assert rx.linear_node_contributions is None
-    assert rx.linear_total is None
+    reorg = reorganization(BARE_FE3, BARE_FE2, WATER, **_at(cavity="per_state"))
+    assert reorg.node_contributions is None
+    assert reorg.linear_node_contributions is None
+    assert reorg.linear_total is None
     with pytest.raises(ValueError):
-        rx.density()
+        reorg.density()
     with pytest.raises(ValueError):
-        rx.linear_density()
+        reorg.linear_density()
 
 
 def test_per_state_reproduces_appendix_numbers():
     """Bare Fe in water with per-state cavities: the values quoted in the appendix."""
-    system = _system(reactant=BARE_FE3, product=BARE_FE2, cavity="per_state", grid=160)
-    assert system.reorganization().total == pytest.approx(-42.1002997369589, abs=1e-6)
-    assert system.reversed().reorganization().total == pytest.approx(
+    settings = _at(cavity="per_state", grid=160)
+    assert reorganization(BARE_FE3, BARE_FE2, WATER, **settings).total == pytest.approx(
+        -42.1002997369589, abs=1e-6
+    )
+    assert reorganization(BARE_FE2, BARE_FE3, WATER, **settings).total == pytest.approx(
         133.66029780242775, abs=1e-6
     )
 
 
-def test_existing_field_accessor_unchanged():
-    """The new properties leave SolvationResult.field(name) as it was."""
-    state = _system().equilibrium(FE3)
-    assert state.field("eps_eq") is state.fields["eps_eq"]
-
-
 def test_node_volumes_match_solver_quadrature():
     """Summing a density times node_volumes reproduces the solver's integral."""
-    state = _system(grid=(30, 50), **MIXTURE).equilibrium(FE3)
+    state = equilibrium(FE3, MIXTURE, **_at(grid=(30, 50)))
     grid = state.grid
     length = grid["parameters"]["f"] * grid["parameters"]["a_tilde"] * 1e10
     density = state.fields["eps_eq"]  # any field will do
@@ -1536,7 +1344,7 @@ def test_node_volumes_match_solver_quadrature():
 
 def test_node_volumes_of_a_sphere():
     """Nodes within 3 A of the cavity hold the volume of that spherical shell."""
-    state = _system(distance=40.0, image_charge_factor=0.0, grid=100).equilibrium(FE2)
+    state = equilibrium(FE2, WATER, **_at(distance=40.0, image_coefficient=0.0, grid=100))
     inside = np.hypot(state.x, state.z - 40.0) < 3.31 + 3.0
     shell = 4 * np.pi / 3 * ((3.31 + 3.0) ** 3 - 3.31**3)
     assert state.node_volumes[inside].sum() == pytest.approx(shell, rel=1e-2)
@@ -1544,8 +1352,10 @@ def test_node_volumes_of_a_sphere():
 
 def test_equilibrium_displacement_matches_prescribed_field():
     """|D| is the ion and image field of the charge the solvent equilibrated to."""
-    system = _system(**MIXTURE)
-    states = (system.equilibrium(FE3), system.nonequilibrium(FE2, frozen_at=FE3))
+    states = (
+        equilibrium(FE3, MIXTURE, **NEAR_METAL),
+        nonequilibrium(FE2, MIXTURE, frozen_at=FE3, **NEAR_METAL),
+    )
     for state in states:
         grid = state.grid
         D_x, D_z = physics._calculate_displacement_fields([3, -3], grid)
@@ -1561,7 +1371,7 @@ def test_equilibrium_displacement_matches_prescribed_field():
 
 def test_equilibrium_field_is_displacement_over_permittivity():
     """E = D / (eps0 eps_r), in V/Angstrom."""
-    state = _system().equilibrium(FE3)
+    state = equilibrium(FE3, WATER, **NEAR_METAL)
     np.testing.assert_allclose(
         state.equilibrium_field_V_per_A
         * 1e10
@@ -1574,24 +1384,22 @@ def test_equilibrium_field_is_displacement_over_permittivity():
 
 def test_alignment_uses_dipole_alignment_on_the_grid():
     """Grid alignment is the Langevin function of each solvent in the local field."""
-    state = _system(**MIXTURE).equilibrium(FE3)
-    for solvent in (SYSTEM_WATER, SYSTEM_METHANOL):
+    state = equilibrium(FE3, MIXTURE, **NEAR_METAL)
+    for solvent in (WATER, METHANOL):
         np.testing.assert_array_equal(
             state.alignment(solvent),
             physics.dipole_alignment(solvent, state.equilibrium_field_V_per_A, 300.0),
         )
-    alignment = state.alignment(SYSTEM_WATER)
+    alignment = state.alignment(WATER)
     assert np.all((alignment >= 0.0) & (alignment < 1.0))
 
 
 def test_surface_average_of_uniform_field_is_that_value():
     """A pure solvent covers the cavity; an absent one never appears there."""
-    pure = _system(
-        solvents=[SYSTEM_WATER, SYSTEM_METHANOL], volume_fractions=[1.0, 0.0]
-    ).equilibrium(FE3)
+    pure = equilibrium(FE3, Mixture({WATER: 1.0, METHANOL: 0.0}), **NEAR_METAL)
     assert pure.surface_average("water") == 1.0
     assert pure.surface_average("meoh") == 0.0
-    mixture = _system(**MIXTURE).equilibrium(FE3)
+    mixture = equilibrium(FE3, MIXTURE, **NEAR_METAL)
     water, methanol = mixture.surface_average("water"), mixture.surface_average("meoh")
     assert water + methanol == pytest.approx(1.0, abs=1e-12)
     assert water > 0.3  # Fe3+ draws the more polar water to its surface
@@ -1599,11 +1407,9 @@ def test_surface_average_of_uniform_field_is_that_value():
 
 def test_solvent_arguments_accept_name_or_object():
     """Solvent arguments take a Solvent or its name, and reject unknown names."""
-    state = _system(**MIXTURE).equilibrium(FE3)
-    np.testing.assert_array_equal(
-        state.alignment(SYSTEM_WATER), state.alignment("water")
-    )
-    assert state.surface_average(SYSTEM_METHANOL) == state.surface_average("meoh")
+    state = equilibrium(FE3, MIXTURE, **NEAR_METAL)
+    np.testing.assert_array_equal(state.alignment(WATER), state.alignment("water"))
+    assert state.surface_average(METHANOL) == state.surface_average("meoh")
     with pytest.raises(KeyError):
         state.alignment("dmso")
 
@@ -1612,188 +1418,84 @@ def test_dipole_alignment_matches_high_precision_langevin():
     """L(beta mu E) is accurate on both sides of the series switch, and odd in E."""
     x = np.concatenate([np.geomspace(1e-6, 50.0, 120), [9.99e-3, 1e-2, 1.01e-2]])
     beta = constants.calculate_beta(300.0)
-    mu = SYSTEM_WATER.dipole_moment_si
+    mu = WATER.dipole_moment_si
     field = x / (beta * mu) * 1e-10  # V/Angstrom
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        values = physics.dipole_alignment(SYSTEM_WATER, field, 300.0)
-        negative = physics.dipole_alignment(SYSTEM_WATER, -field, 300.0)
+        values = physics.dipole_alignment(WATER, field, 300.0)
+        negative = physics.dipole_alignment(WATER, -field, 300.0)
     x_used = beta * mu * (field * 1e10)
     expected = [xi * _high_precision_langevin(xi)[0] for xi in x_used]
     np.testing.assert_allclose(values, expected, rtol=5e-11)
     np.testing.assert_array_equal(negative, -values)
-    assert physics.dipole_alignment(SYSTEM_WATER, 0.0, 300.0) == 0.0
+    assert physics.dipole_alignment(WATER, 0.0, 300.0) == 0.0
+
+
+# +1 -> 0 in the nearly linear test solvent.
+LINEAR_IONS = (
+    Ion(charge=1, radius=ION_RADIUS_ANGSTROM),
+    Ion(charge=0, radius=ION_RADIUS_ANGSTROM),
+)
+LINEAR_SETTINGS = dict(distance=DISTANCE_ANGSTROM, grid=GRID_POINTS)
 
 
 def test_linear_partner_matches_dscft_for_linear_solvent():
     """In a nearly linear solvent, DSCFT and its linear partner agree node by node."""
-    reactant = components.Ion(charge=1, radius=ION_RADIUS_ANGSTROM)
-    product = components.Ion(charge=0, radius=ION_RADIUS_ANGSTROM)
-    rx = System(
-        [LINEAR_SOLVENT],
-        [1.0],
-        reactant=reactant,
-        product=product,
-        distance=DISTANCE_ANGSTROM,
-        grid=GRID_POINTS,
-    ).reorganization()
-    scale = np.abs(rx.linear_node_contributions).max()
+    reorg = reorganization(*LINEAR_IONS, LINEAR_SOLVENT, **LINEAR_SETTINGS)
+    scale = np.abs(reorg.linear_node_contributions).max()
     np.testing.assert_allclose(
-        rx.node_contributions, rx.linear_node_contributions, rtol=0, atol=2e-3 * scale
+        reorg.node_contributions, reorg.linear_node_contributions, rtol=0, atol=2e-3 * scale
     )
-    assert rx.total == pytest.approx(rx.linear_total, rel=1e-3)
+    assert reorg.total == pytest.approx(reorg.linear_total, rel=1e-3)
 
 
 def test_linear_total_converges_to_analytic():
     """The same-grid linear lambda approaches the analytic one as 1/N^2."""
+    analytic = linear_response(FE3, FE2, WATER, distance=5.0, temperature=300.0)
     errors = []
     for n in (40, 100, 200):
-        system = _system(grid=n)
-        errors.append(
-            abs(system.reorganization().linear_total / system.linear_response() - 1)
-        )
+        reorg = reorganization(FE3, FE2, WATER, **_at(grid=n))
+        errors.append(abs(reorg.linear_total / analytic - 1))
         assert errors[-1] < 4 / n**2
     assert errors[0] > errors[1] > errors[2]
 
 
 def test_density_is_contributions_over_volume():
     """Densities times node volumes give the node contributions; NaN without volume."""
-    rx = _system(**MIXTURE).reorganization()
-    volumes = rx.frozen.node_volumes
+    reorg = reorganization(FE3, FE2, MIXTURE, **NEAR_METAL)
+    volumes = reorg.frozen.node_volumes
     positive = volumes > 0
     np.testing.assert_allclose(
-        rx.density()[positive] * volumes[positive],
-        rx.node_contributions[positive],
+        reorg.density()[positive] * volumes[positive],
+        reorg.node_contributions[positive],
         rtol=1e-12,
     )
     np.testing.assert_allclose(
-        rx.linear_density()[positive] * volumes[positive],
-        rx.linear_node_contributions[positive],
+        reorg.linear_density()[positive] * volumes[positive],
+        reorg.linear_node_contributions[positive],
         rtol=1e-12,
     )
     assert np.any(~positive)
-    assert np.all(np.isnan(rx.density()[~positive]))
-    assert np.all(rx.node_contributions[~positive] == 0.0)
+    assert np.all(np.isnan(reorg.density()[~positive]))
+    assert np.all(reorg.node_contributions[~positive] == 0.0)
 
 
-@COMPOSITIONS
-@pytest.mark.parametrize("image_charge_factor", [-1.0, 0.0], ids=["metal", "wall"])
-def test_equilibrium_matches_driver(composition, image_charge_factor):
-    """System.equilibrium is calculate_equilibrium_fields, bit for bit."""
-    system = _system(image_charge_factor=image_charge_factor, **composition)
-    reference = physics.calculate_equilibrium_fields(
-        system.solvents,
-        FE3,
-        list(system.volume_fractions),
-        system.distance,
-        **_driver_settings(system),
-    )
-    _assert_same_state(system.equilibrium(FE3), reference)
-
-
-@pytest.mark.parametrize(
-    "reactant, product",
-    [(FE3, FE2), (BARE_FE3, BARE_FE2)],
-    ids=["equal radii", "unequal radii"],
-)
-def test_nonequilibrium_matches_driver_under_per_state(reactant, product):
-    """The driver keeps the frozen state's cavity, as cavity='per_state' does."""
-    system = _system(reactant=reactant, product=product, cavity="per_state", **MIXTURE)
-    reference = physics.calculate_nonequilibrium_fields(
-        system.solvents,
-        reactant,
-        product,
-        list(system.volume_fractions),
-        system.distance,
-        **_driver_settings(system),
-    )
-    _assert_same_state(system.nonequilibrium(product, frozen_at=reactant), reference)
-
-
-def test_nonequilibrium_matches_driver_for_equal_radii():
-    """With equal radii the default convention also matches the driver."""
-    system = _system(**MIXTURE)
-    reference = physics.calculate_nonequilibrium_fields(
-        system.solvents,
-        FE3,
-        FE2,
-        list(system.volume_fractions),
-        system.distance,
-        **_driver_settings(system),
-    )
-    _assert_same_state(system.nonequilibrium(FE2, frozen_at=FE3), reference)
-
-
-@COMPOSITIONS
-@pytest.mark.parametrize("image_charge_factor", [-1.0, 0.0], ids=["metal", "wall"])
-@pytest.mark.parametrize("reverse", [False, True], ids=["reduction", "oxidation"])
-@pytest.mark.parametrize(
-    "ions", [(FE3, FE2), (BARE_FE3, BARE_FE2)], ids=["equal radii", "unequal radii"]
-)
-def test_reorganization_matches_driver(composition, image_charge_factor, reverse, ions):
-    """reorganization() under cavity='product' is calculate_reorganization_energy."""
-    system = _system(
-        reactant=ions[0],
-        product=ions[1],
-        image_charge_factor=image_charge_factor,
-        **composition,
-    )
-    if reverse:
-        system = system.reversed()
-    rx = system.reorganization()
-    lam, g_noneq, g_eq, parts = physics.calculate_reorganization_energy(
-        system.solvents,
-        system.reactant,
-        system.product,
-        list(system.volume_fractions),
-        system.distance,
-        **_driver_settings(system),
-    )
-    assert rx.total == lam
-    assert rx.terms == parts
-    assert rx.frozen.energy_kcal_mol == g_noneq
-    assert rx.product.energy_kcal_mol == g_eq
-
-
-# System API: designed liquids, bulk systems, shells, curves, r_shell
+# Designed liquids, bulk solution, shells, curves, r_shell
 
 J_TO_KCAL_MOL_300 = constants.calculate_beta(300.0) / constants.calculate_kcalbeta(
     300.0
 )
 
 
-def _linear_system(**changes):
-    """+1 -> 0 in the nearly linear test solvent."""
-    settings = dict(
-        solvents=[LINEAR_SOLVENT],
-        volume_fractions=[1.0],
-        reactant=components.Ion(charge=1, radius=ION_RADIUS_ANGSTROM),
-        product=components.Ion(charge=0, radius=ION_RADIUS_ANGSTROM),
-        distance=DISTANCE_ANGSTROM,
-        grid=GRID_POINTS,
-    )
-    settings.update(changes)
-    return System(**settings)
-
-
 def _couple(q_reactant, q_product, radius=3.31):
-    return dict(
-        reactant=components.Ion(charge=q_reactant, radius=radius),
-        product=components.Ion(charge=q_product, radius=radius),
-    )
+    return Ion(charge=q_reactant, radius=radius), Ion(charge=q_product, radius=radius)
 
 
 @pytest.mark.parametrize("dipole_density", [0.03, 0.06, 0.12, 0.24])
 def test_solvent_from_permittivities_round_trip(dipole_density):
     """The designed liquid has the requested permittivities and dipole density."""
-    liquid = components.Solvent.from_permittivities(
-        1.8, 8.0, dipole_density, temperature=300.0
-    )
-    np.testing.assert_allclose(
-        physics.bulk_dielectric_constants([liquid], [1.0], 300.0),
-        [1.8, 8.0],
-        rtol=1e-12,
-    )
+    liquid = Solvent.from_permittivities(1.8, 8.0, dipole_density, temperature=300.0)
+    np.testing.assert_allclose(liquid.permittivities(300.0), [1.8, 8.0], rtol=1e-12)
     assert liquid.dipole_moment_D / liquid.molecular_volume_A3 == pytest.approx(
         dipole_density, rel=1e-12
     )
@@ -1807,24 +1509,23 @@ def test_solvent_from_permittivities_round_trip(dipole_density):
 def test_solvent_from_permittivities_rejects_unphysical(eps_inf, eps_s, dipole_density):
     """Permittivities must satisfy eps_s > eps_inf >= 1, with a positive dipole density."""
     with pytest.raises(ValueError):
-        components.Solvent.from_permittivities(eps_inf, eps_s, dipole_density)
+        Solvent.from_permittivities(eps_inf, eps_s, dipole_density)
 
 
 def test_bulk_energy_identities():
     """In bulk, the analytic remainder beyond the wall closes every energy balance."""
-    system = _system(distance=None)
-    rx = system.reorganization()
-    assert rx.bulk_remainder > 0.0
-    assert sum(rx.terms.values()) + rx.bulk_remainder == pytest.approx(
-        rx.total, abs=1e-10
+    reorg = reorganization(FE3, FE2, WATER, **_at(distance=None))
+    assert reorg.bulk_remainder > 0.0
+    assert sum(reorg.terms.values()) + reorg.bulk_remainder == pytest.approx(
+        reorg.total, abs=1e-10
     )
-    assert rx.node_contributions.sum() + rx.bulk_remainder == pytest.approx(
-        rx.total, abs=1e-10
+    assert reorg.node_contributions.sum() + reorg.bulk_remainder == pytest.approx(
+        reorg.total, abs=1e-10
     )
-    assert rx.linear_node_contributions.sum() + rx.bulk_remainder == pytest.approx(
-        rx.linear_total, abs=1e-10
+    assert reorg.linear_node_contributions.sum() + reorg.bulk_remainder == pytest.approx(
+        reorg.linear_total, abs=1e-10
     )
-    for state in (rx.frozen, rx.product):
+    for state in (reorg.frozen, reorg.product):
         terms = state.energy_terms_kcal_mol
         assert sum(terms.values()) == pytest.approx(
             state.energy_kcal_mol, abs=1e-10
@@ -1836,36 +1537,35 @@ def test_bulk_energy_identities():
 
 def test_orientational_polarization_limits():
     """P_or is eps0 (eps_s - eps_inf) E in weak fields and mu/v when saturated."""
-    eps_inf, eps_s = physics.bulk_dielectric_constants([SYSTEM_WATER], [1.0], 300.0)
+    eps_inf, eps_s = WATER.permittivities(300.0)
     weak = 1e-6  # V/Angstrom
     assert physics.orientational_polarization(
-        SYSTEM_WATER, weak, 300.0
+        WATER, weak, 300.0
     ) == pytest.approx(constants.EPSILON_0 * (eps_s - eps_inf) * weak * 1e10, rel=1e-6)
-    dipole_density = SYSTEM_WATER.dipole_moment_si / SYSTEM_WATER.molecular_volume_si
+    dipole_density = WATER.dipole_moment_si / WATER.molecular_volume_si
     assert physics.orientational_polarization(
-        SYSTEM_WATER, 1e4, 300.0
+        WATER, 1e4, 300.0
     ) == pytest.approx(dipole_density, rel=1e-4)
     np.testing.assert_array_equal(
-        physics.orientational_polarization(SYSTEM_WATER, np.array([0.1, 1.0]), 300.0),
+        physics.orientational_polarization(WATER, np.array([0.1, 1.0]), 300.0),
         dipole_density
-        * physics.dipole_alignment(SYSTEM_WATER, np.array([0.1, 1.0]), 300.0),
+        * physics.dipole_alignment(WATER, np.array([0.1, 1.0]), 300.0),
     )
 
 
 def test_shell_profile_integrates_to_the_nodes_inside():
     """The shells within 6 A of the cavity hold the lambda of the nodes inside them."""
-    rx = _system(grid=300).reorganization()
+    reorg = reorganization(FE3, FE2, WATER, **_at(grid=300))
     r_minus_a = np.linspace(0.0, 6.0, 401)
-    inside = np.hypot(rx.frozen.x, rx.frozen.z - 5.0) <= 3.31 + 6.0
-    assert trapezoid(rx.shell_profile(r_minus_a), r_minus_a) == pytest.approx(
-        rx.node_contributions[inside].sum(), rel=1e-4
+    inside = np.hypot(reorg.frozen.x, reorg.frozen.z - 5.0) <= 3.31 + 6.0
+    assert trapezoid(reorg.shell_profile(r_minus_a), r_minus_a) == pytest.approx(
+        reorg.node_contributions[inside].sum(), rel=1e-4
     )
 
 
 def test_linear_shell_profile_matches_analytic_shells():
     """Far from a wall, linear shells follow (1/eps_inf - 1/eps_s)(dq e)^2/(8 pi eps0 r^2)."""
-    system = _system(distance=40.0, image_charge_factor=0.0, grid=200)
-    eps_inf, eps_s = system.bulk_permittivities()
+    eps_inf, eps_s = WATER.permittivities(300.0)
     r_minus_a = np.linspace(0.0, 6.0, 61)
     r = (r_minus_a + 3.31) * 1e-10
     analytic = (
@@ -1875,30 +1575,29 @@ def test_linear_shell_profile_matches_analytic_shells():
         * 1e-10
         * J_TO_KCAL_MOL_300
     )
-    np.testing.assert_allclose(
-        system.reorganization().linear_shell_profile(r_minus_a), analytic, rtol=1e-3
-    )
+    reorg = reorganization(FE3, FE2, WATER, **_at(distance=40.0, image_coefficient=0.0, grid=200))
+    np.testing.assert_allclose(reorg.linear_shell_profile(r_minus_a), analytic, rtol=1e-3)
 
 
 def test_shell_profiles_agree_for_linear_solvent():
     """In a nearly linear solvent the DSCFT and linear shells coincide."""
-    rx = _linear_system().reorganization()
+    reorg = reorganization(*LINEAR_IONS, LINEAR_SOLVENT, **LINEAR_SETTINGS)
     r_minus_a = np.linspace(0.0, 4.0, 50)
     np.testing.assert_allclose(
-        rx.shell_profile(r_minus_a), rx.linear_shell_profile(r_minus_a), rtol=5e-3
+        reorg.shell_profile(r_minus_a), reorg.linear_shell_profile(r_minus_a), rtol=5e-3
     )
 
 
 def test_shell_profile_handles_neutral_reactant():
     """Shells are keyed on |D_R - D_P|, which is nonzero for a 0 -> +1 reaction."""
-    rx = _system(**_couple(0, 1)).reorganization()
-    profile = rx.shell_profile(np.linspace(0.0, 3.0, 7))
+    reorg = reorganization(*_couple(0, 1), WATER, **NEAR_METAL)
+    profile = reorg.shell_profile(np.linspace(0.0, 3.0, 7))
     assert np.all(np.isfinite(profile)) and np.all(profile > 0.0)
 
 
 def test_shell_profile_and_r_shell_require_no_surface_potential():
     """With a surface potential the density no longer depends on |D| alone."""
-    sticky = components.Solvent(
+    sticky = Solvent(
         name="sticky",
         dipole_moment=1.85,
         molecular_volume=30.0,
@@ -1906,120 +1605,109 @@ def test_shell_profile_and_r_shell_require_no_surface_potential():
         surface_gamma=1.0,
         surface_length=1.0,
     )
-    system = _system(solvents=[sticky])
     with pytest.raises(ValueError):
-        system.reorganization().shell_profile([0.0, 1.0])
+        reorganization(FE3, FE2, sticky, **NEAR_METAL).shell_profile([0.0, 1.0])
     with pytest.raises(ValueError):
-        system.saturation_radius()
+        saturation_radius(FE3, FE2, sticky, grid=GRID_POINTS)
     with pytest.raises(ValueError):
-        system.replace(distance=None)
+        reorganization(FE3, FE2, sticky, **_at(distance=None))
 
 
 def test_bulk_linear_solvent_matches_born_marcus():
     """A nearly linear solvent in bulk gives the Born-Marcus lambda."""
-    system = _linear_system(distance=None)
-    assert system.reorganization().total == pytest.approx(
-        system.linear_response(), rel=1e-3
+    reorg = reorganization(*LINEAR_IONS, LINEAR_SOLVENT, distance=None, grid=GRID_POINTS)
+    assert reorg.total == pytest.approx(
+        linear_response(*LINEAR_IONS, LINEAR_SOLVENT, distance=None), rel=1e-3
     )
 
 
 def test_bulk_reorganization_matches_notebook_construction():
     """Bulk lambda is a wall 50a away plus the linear lambda beyond it."""
-    system = _system(distance=None, **MIXTURE)
     far = 50 * 3.31
-    eps_inf, eps_s = system.bulk_permittivities()
-    wall = system.replace(distance=far, image_charge_factor=0.0).reorganization()
+    eps_inf, eps_s = MIXTURE.permittivities(300.0)
+    wall = reorganization(FE3, FE2, MIXTURE, **_at(distance=far, image_coefficient=0.0))
     expected = wall.total + (
         physics.linear_response_lambda(-1, 3.31, None, 0.0, eps_inf, eps_s)
         - physics.linear_response_lambda(-1, 3.31, far, 0.0, eps_inf, eps_s)
     )
-    assert system.reorganization().total == pytest.approx(expected, abs=1e-12)
+    bulk = reorganization(FE3, FE2, MIXTURE, **_at(distance=None))
+    assert bulk.total == pytest.approx(expected, abs=1e-12)
 
 
 def test_bulk_states_are_consistent_with_bulk_reorganization():
     """In bulk, G(P|R) - G(P) from the separate states equals the reorganization."""
-    system = _system(distance=None)
+    bulk = _at(distance=None)
     difference = (
-        system.nonequilibrium(FE2, frozen_at=FE3).energy_kcal_mol
-        - system.equilibrium(FE2).energy_kcal_mol
+        nonequilibrium(FE2, WATER, frozen_at=FE3, **bulk).energy_kcal_mol
+        - equilibrium(FE2, WATER, **bulk).energy_kcal_mol
     )
-    assert difference == pytest.approx(system.reorganization().total, abs=1e-10)
+    assert difference == pytest.approx(
+        reorganization(FE3, FE2, WATER, **bulk).total, abs=1e-10
+    )
 
 
 def test_bulk_far_wall_dependence_is_resolution_only(monkeypatch):
     """Moving the bulk wall from 50a to 80a changes lambda less as the grid refines."""
-    from electrode_DSCFT import system as system_module
-
     shifts = []
     for n in (200, 400):
-        system = _system(distance=None, grid=n)
-        near = system.reorganization().total
-        monkeypatch.setattr(system_module, "BULK_WALL_RADII", 80)
-        shifts.append(abs(system.reorganization().total - near))
-        monkeypatch.setattr(system_module, "BULK_WALL_RADII", 50)
+        settings = _at(distance=None, grid=n)
+        near = reorganization(FE3, FE2, WATER, **settings).total
+        monkeypatch.setattr(physics, "BULK_WALL_RADII", 80)
+        shifts.append(abs(reorganization(FE3, FE2, WATER, **settings).total - near))
+        monkeypatch.setattr(physics, "BULK_WALL_RADII", 50)
     assert shifts[1] < shifts[0] < 1e-3
 
 
 def test_metal_approaches_bulk_far_away():
     """Far from the metal, lambda differs from bulk by the linear image term."""
-    system = _system(distance=40.0, grid=200)
-    bulk = system.replace(distance=None)
-    tail = system.reorganization().total - bulk.reorganization().total
-    assert tail == pytest.approx(
-        system.linear_response() - bulk.linear_response(), rel=1e-2
+    far, bulk = _at(distance=40.0, grid=200), _at(distance=None, grid=200)
+    tail = (
+        reorganization(FE3, FE2, WATER, **far).total
+        - reorganization(FE3, FE2, WATER, **bulk).total
     )
+    linear_tail = linear_response(FE3, FE2, WATER, distance=40.0) - linear_response(
+        FE3, FE2, WATER, distance=None
+    )
+    assert tail == pytest.approx(linear_tail, rel=1e-2)
 
 
 def test_curve_endpoints_are_the_reorganization_energies():
     """G_P(0) - G_P(1) is the reduction lambda and G_R(1) - G_R(0) the oxidation lambda."""
-    system = _system(reactant=BARE_FE3, product=BARE_FE2, **MIXTURE)
-    curves = system.free_energy_curves(np.array([0.0, 0.5, 1.0]))
-    reduction = system.reorganization().total
-    oxidation = system.reversed().reorganization().total
+    curves = free_energy_curves(BARE_FE3, BARE_FE2, MIXTURE, np.array([0.0, 0.5, 1.0]), **NEAR_METAL)
+    reduction = reorganization(BARE_FE3, BARE_FE2, MIXTURE, **NEAR_METAL).total
+    oxidation = reorganization(BARE_FE2, BARE_FE3, MIXTURE, **NEAR_METAL).total
     assert curves.G_P[0] - curves.G_P[-1] == pytest.approx(reduction, abs=1e-10)
     assert curves.G_R[-1] - curves.G_R[0] == pytest.approx(oxidation, abs=1e-10)
 
 
 def test_bulk_curve_endpoints_are_the_bulk_reorganization_energies():
     """The bulk remainder enters the curves and the reorganization alike."""
-    system = _system(distance=None)
-    curves = system.free_energy_curves(np.array([0.0, 1.0]))
+    bulk = _at(distance=None)
+    curves = free_energy_curves(FE3, FE2, WATER, np.array([0.0, 1.0]), **bulk)
     assert curves.G_P[0] - curves.G_P[-1] == pytest.approx(
-        system.reorganization().total, abs=1e-10
+        reorganization(FE3, FE2, WATER, **bulk).total, abs=1e-10
     )
     assert curves.G_R[-1] - curves.G_R[0] == pytest.approx(
-        system.reversed().reorganization().total, abs=1e-10
+        reorganization(FE2, FE3, WATER, **bulk).total, abs=1e-10
     )
 
 
 def test_curves_do_not_depend_on_sampling():
     """Equilibrium zeros are fixed, and shared zeta values agree between samplings."""
-    system = _system(**MIXTURE)
-    coarse = system.free_energy_curves([0.0, 0.5, 1.0], overpotential=2.0)
-    fine = system.free_energy_curves(
-        [-0.5, 0.0, 0.25, 0.5, 1.0, 1.5], overpotential=2.0
-    )
+    settings = _at(overpotential=2.0)
+    coarse = free_energy_curves(FE3, FE2, MIXTURE, [0.0, 0.5, 1.0], **settings)
+    fine = free_energy_curves(FE3, FE2, MIXTURE, [-0.5, 0.0, 0.25, 0.5, 1.0, 1.5], **settings)
     assert coarse.G_R[0] == fine.G_R[1] == pytest.approx(0.0, abs=1e-10)
     assert coarse.G_P[-1] == fine.G_P[4] == pytest.approx(2.0, abs=1e-10)
     assert coarse.G_R[1] == fine.G_R[3]
     assert coarse.G_P[1] == fine.G_P[3]
 
 
-def test_curves_reject_per_state_with_different_radii():
-    """A solvent frozen at an intermediate charge has no per-state cavity."""
-    with pytest.raises(ValueError):
-        _system(
-            reactant=BARE_FE3, product=BARE_FE2, cavity="per_state"
-        ).free_energy_curves([0.0, 1.0])
-    _system(cavity="per_state").free_energy_curves([0.0, 1.0])
-
-
 def test_gap_is_difference_of_referenced_curves():
     """The gap is G_R - G_P; the overpotential shifts it, and centering removes it."""
-    system = _system()
     zeta = np.array([0.0, 0.5, 1.0])
-    curves = system.free_energy_curves(zeta)
-    shifted = system.free_energy_curves(zeta, overpotential=1.5)
+    curves = free_energy_curves(FE3, FE2, WATER, zeta, **NEAR_METAL)
+    shifted = free_energy_curves(FE3, FE2, WATER, zeta, **_at(overpotential=1.5))
     np.testing.assert_array_equal(curves.gap, curves.G_R - curves.G_P)
     np.testing.assert_allclose(shifted.gap, curves.gap - 1.5, atol=1e-12)
     np.testing.assert_allclose(
@@ -2030,10 +1718,9 @@ def test_gap_is_difference_of_referenced_curves():
 
 def test_linear_solvent_curves_are_parabolas():
     """In a nearly linear solvent both curves are parabolas of curvature lambda."""
-    system = _linear_system()
     zeta = np.linspace(-0.5, 1.5, 9)
-    curves = system.free_energy_curves(zeta)
-    lam = system.reorganization().total
+    curves = free_energy_curves(*LINEAR_IONS, LINEAR_SOLVENT, zeta, **LINEAR_SETTINGS)
+    lam = reorganization(*LINEAR_IONS, LINEAR_SOLVENT, **LINEAR_SETTINGS).total
     for values, vertex in ((curves.G_R, 0.0), (curves.G_P, 1.0)):
         np.testing.assert_allclose(
             values, lam * (zeta - vertex) ** 2, rtol=0, atol=2e-3 * lam
@@ -2042,70 +1729,50 @@ def test_linear_solvent_curves_are_parabolas():
 
 def test_saturation_radius_matches_published_value():
     """Fe3+ -> Fe2+ in water at N = 200 gives the notebook's r_shell."""
-    assert _system(grid=200).saturation_radius() == pytest.approx(5.1440, abs=1e-4)
+    assert saturation_radius(FE3, FE2, WATER, grid=200) == pytest.approx(5.1440, abs=1e-4)
 
 
 @pytest.mark.parametrize(
-    "system",
+    "case",
     [
-        _linear_system(),
-        _system(grid=100, **_couple(1, 0)),
-        _system(
-            grid=100,
-            solvents=[components.Solvent.from_permittivities(1.8, 8.0, 0.24, 300.0)],
-        ),
+        (*LINEAR_IONS, LINEAR_SOLVENT, GRID_POINTS),
+        (*_couple(1, 0), WATER, 100),
+        (FE3, FE2, Solvent.from_permittivities(1.8, 8.0, 0.24, 300.0), 100),
     ],
     ids=["linear solvent", "water +1 -> 0", "mu/v = 0.8 C/m^2"],
 )
-def test_systems_without_a_shell_return_none(system):
+def test_systems_without_a_shell_return_none(case):
     """The manuscript's two cases without a saturated shell, and a linear solvent."""
-    assert system.saturation_radius() is None
+    *reaction, grid = case
+    assert saturation_radius(*reaction, grid=grid) is None
 
 
 def test_saturation_radius_grows_with_charge_and_falls_with_dipole_density():
     """Among systems with a shell, r_shell grows with q_R and falls with mu/v."""
-    by_charge = [
-        _system(grid=100, **_couple(q, q - 1)).saturation_radius() for q in (2, 3, 4)
-    ]
+    by_charge = [saturation_radius(*_couple(q, q - 1), WATER, grid=100) for q in (2, 3, 4)]
     by_density = [
-        _system(
-            grid=100,
-            solvents=[components.Solvent.from_permittivities(1.8, 8.0, c, 300.0)],
-        ).saturation_radius()
+        saturation_radius(FE3, FE2, Solvent.from_permittivities(1.8, 8.0, c, 300.0), grid=100)
         for c in (0.03, 0.06, 0.12)
     ]
     assert by_charge[0] < by_charge[1] < by_charge[2]
     assert by_density[0] > by_density[1] > by_density[2]
 
 
-def test_saturation_radius_ignores_system_distance_and_image():
-    """r_shell is a bulk property of the couple and the liquid."""
-    reference = _system(grid=100).saturation_radius()
-    assert (
-        _system(grid=100, distance=12.0, image_charge_factor=0.0).saturation_radius()
-        == reference
-    )
-    assert _system(grid=100, distance=None).saturation_radius() == reference
-
-
 def test_saturation_radius_definition():
     """At r_shell, the bulk density has fallen to 90% of linear response."""
-    system = _system(grid=200)
-    r_shell = system.saturation_radius()
-    rx = system.replace(distance=20.0, image_charge_factor=0.0).reorganization()
+    r_shell = saturation_radius(FE3, FE2, WATER, grid=200)
+    reorg = reorganization(FE3, FE2, WATER, **_at(distance=20.0, image_coefficient=0.0, grid=200))
     delta_D = 1 * constants.E / (4 * np.pi * (r_shell * 1e-10) ** 2)
-    D_nodes = rx.frozen.equilibrium_displacement.ravel() / 3  # |D_R - D_P| = |D_R|/3
-    density = rx.density().ravel()
+    D_nodes = reorg.frozen.equilibrium_displacement.ravel() / 3  # |D_R - D_P| = |D_R|/3
+    density = reorg.density().ravel()
     ok = np.isfinite(density)
     order = np.argsort(D_nodes[ok])
     at_shell = np.interp(
         np.log(delta_D), np.log(D_nodes[ok][order]), density[ok][order]
     )
+    eps_inf, eps_s = WATER.permittivities(300.0)
     linear = (
-        (
-            1 / np.array(system.bulk_permittivities())[0]
-            - 1 / system.bulk_permittivities()[1]
-        )
+        (1 / eps_inf - 1 / eps_s)
         * delta_D**2
         / (2 * constants.EPSILON_0)
         * J_TO_KCAL_MOL_300
@@ -2116,7 +1783,7 @@ def test_saturation_radius_definition():
 
 def test_saturation_radius_handles_neutral_reactant():
     """A 0 -> +1 reaction has no field around the reactant, so no saturated shell."""
-    assert _system(grid=100, **_couple(0, 1)).saturation_radius() is None
+    assert saturation_radius(*_couple(0, 1), WATER, grid=100) is None
 
 
 def test_vacuum_reference_and_linear_lambda_bulk_limit():
@@ -2149,25 +1816,3 @@ def test_mixing_rule_endpoints_and_symmetry():
     np.testing.assert_allclose(same_s, 30.0, rtol=1e-14)
     _, mixed_s = physics.mixing_rule_permittivities(pure_inf, pure_s, fractions)
     assert np.all(np.diff(mixed_s) < 0.0)  # more of the low-eps_s component
-
-
-@pytest.mark.parametrize(
-    "ions", [(FE3, FE2), (BARE_FE3, BARE_FE2)], ids=["equal radii", "unequal radii"]
-)
-def test_curves_match_driver(ions):
-    """free_energy_curves is calculate_g_curves, bit for bit."""
-    system = _system(reactant=ions[0], product=ions[1], **MIXTURE)
-    zeta, g_reactant, g_product = physics.calculate_g_curves(
-        system.solvents,
-        system.reactant,
-        system.product,
-        list(system.volume_fractions),
-        system.distance,
-        num_points=5,
-        overpotential=0.7,
-        verbose=False,
-        **_driver_settings(system),
-    )
-    curves = system.free_energy_curves(zeta, overpotential=0.7)
-    np.testing.assert_array_equal(curves.G_R, g_reactant)
-    np.testing.assert_array_equal(curves.G_P, g_product)

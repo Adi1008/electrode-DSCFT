@@ -4,16 +4,13 @@
 EPSILON_0 = 8.854e-12  # F/m (vacuum permittivity)
 K_B = 1.381e-23  # J/K (Boltzmann constant)
 E = 1.602e-19  # C (elementary charge)
-N_A = 6.022e23  # mol^-1 (Avogadro's number)
 
 # Standard conditions
-DEFAULT_TEMP = 298.15  # K (room temperature)
+DEFAULT_TEMP = 300.0  # K, the temperature of every calculation in the manuscript
 
 # Unit conversions
 ANGSTROM_TO_M = 1e-10
 DEBYE_TO_CM = 3.336e-30  # Debye to C*m
-EV_TO_J = 1.602e-19
-KCAL_TO_J = 4184.0
 
 
 def calculate_beta(temperature: float = DEFAULT_TEMP) -> float:

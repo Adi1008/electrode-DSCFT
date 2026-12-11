@@ -388,7 +388,7 @@ wheels = [
 
 [[package]]
 name = "electrode-dscft"
-version = "0.1.0"
+version = "1.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "marimo" },
@@ -396,7 +396,6 @@ dependencies = [
     { name = "numpy" },
     { name = "pyyaml" },
     { name = "scipy" },
-    { name = "tqdm" },
 ]
 
 [package.dev-dependencies]
@@ -415,7 +414,6 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.2.6" },
     { name = "pyyaml", specifier = ">=6.0.2" },
     { name = "scipy", specifier = ">=1.16.2" },
-    { name = "tqdm", specifier = ">=4.67.1" },
 ]
 
 [package.metadata.requires-dev]

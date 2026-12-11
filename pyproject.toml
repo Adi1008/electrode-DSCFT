@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "electrode-dscft"
-version = "0.1.0"
+version = "1.0.0"
 description = "Dipolar self-consistent field theory (DSCFT) for ion solvation and charge transfer at electrode-electrolyte interfaces"
 readme = "README.md"
 license = "MIT"
@@ -16,8 +16,10 @@ dependencies = [
     "numpy>=2.2.6",
     "pyyaml>=6.0.2",
     "scipy>=1.16.2",
-    "tqdm>=4.67.1",
 ]
+
+[tool.setuptools.package-data]
+electrode_DSCFT = ["data/*.yaml"]
 
 [dependency-groups]
 dev = [
@@ -36,6 +38,9 @@ testpaths = ["tests"]
 select = ["E", "F", "I", "D"]
 ignore = [
   "E501",
+  "D102",  # self-explanatory methods (unit conversions, permittivities) need no docstring
+  "D105",
+  "D107",
   "D203",
   "D213",
 ]

@@ -1,7 +1,8 @@
 # test_components.py
 import pytest
 from unittest.mock import patch, mock_open
-from electrode_DSCFT.components import Solvent, Ion, _load_yaml
+from electrode_DSCFT import physics
+from electrode_DSCFT.components import Ion, Mixture, Solvent, _composition, _load_yaml
 import numpy as np
 
 
@@ -159,6 +160,30 @@ class TestIon:
         ion = Ion(id="li1")
         expected = 0.90 * 1e-10
         assert np.allclose(ion.radius_si, expected, rtol=1e-8)
+
+
+class TestMixture:
+    """Mixtures pair each solvent with its bulk volume fraction."""
+
+    def test_mixture_keeps_order_and_fractions(self):
+        water, meoh = Solvent("water"), Solvent("meoh")
+        mixture = Mixture({water: 0.3, meoh: 0.7})
+        assert mixture.solvents == (water, meoh)
+        assert mixture.volume_fractions == (0.3, 0.7)
+        assert repr(mixture) == "Mixture({water: 0.3, meoh: 0.7})"
+
+    def test_composition_of_pure_solvent_and_mixture(self):
+        water, meoh = Solvent("water"), Solvent("meoh")
+        assert _composition(water) == ((water,), (1.0,))
+        assert _composition(Mixture({water: 0.3, meoh: 0.7})) == ((water, meoh), (0.3, 0.7))
+
+    def test_permittivities_match_the_bulk_formula(self):
+        water, meoh = Solvent("water"), Solvent("meoh")
+        mixture = Mixture({water: 0.3, meoh: 0.7})
+        assert water.permittivities(310.0) == physics.bulk_dielectric_constants([water], [1.0], 310.0)
+        assert mixture.permittivities(310.0) == physics.bulk_dielectric_constants(
+            [water, meoh], [0.3, 0.7], 310.0
+        )
 
 
 class TestIntegration:

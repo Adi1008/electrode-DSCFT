@@ -11,11 +11,6 @@ from electrode_DSCFT import SolvationResult
 from electrode_DSCFT import plotting
 
 
-@pytest.fixture(autouse=True)
-def _disable_tex(monkeypatch):
-    monkeypatch.setattr(plotting, "rc", lambda *args, **kwargs: None)
-
-
 def _has_quiver(ax):
     return any(isinstance(artist, Quiver) for artist in ax.collections)
 
@@ -80,13 +75,6 @@ def test_volume_fraction_accessor_returns_ordered_subset(sample_result):
 def test_volume_fraction_accessor_invalid_name_raises(sample_result):
     with pytest.raises(KeyError, match="Unknown solvent 'dmso'"):
         sample_result.volume_fractions("dmso")
-
-
-def test_volume_fraction_alias_matches_accessor(sample_result):
-    np.testing.assert_allclose(
-        sample_result.volume_fraction("water"),
-        sample_result.volume_fractions("water"),
-    )
 
 
 def test_plot_volume_fractions_all_solvents(sample_result):
@@ -275,29 +263,6 @@ def test_plot_volume_fractions_can_overlay_field_direction(sample_result):
     plt.close(fig)
 
 
-def test_plot_dielectric_tensor_titles(sample_result):
-    fig = plotting.plot_dielectric_tensor(sample_result)
-
-    assert len(fig.axes) == 3
-    assert [ax.get_title() for ax in fig.axes[:-1]] == [
-        r"$\varepsilon_{\parallel}$",
-        r"$\varepsilon_{\perp}$",
-    ]
-    plt.close(fig)
-
-
-def test_plot_dielectric_tensor_can_overlay_field_direction(sample_result):
-    fig = plotting.plot_dielectric_tensor(
-        sample_result,
-        show_field_direction=True,
-        quiver_spacing=1,
-    )
-
-    assert _has_quiver(fig.axes[0])
-    assert _has_quiver(fig.axes[1])
-    plt.close(fig)
-
-
 def test_plot_dielectric_anisotropy_uses_symmetric_ticks_and_keeps_bounds(
     sample_result,
 ):
@@ -314,28 +279,3 @@ def test_plot_dielectric_anisotropy_uses_symmetric_ticks_and_keeps_bounds(
     np.testing.assert_allclose(fig.axes[0].get_xlim(), (0.0, 6.0))
     np.testing.assert_allclose(fig.axes[0].get_ylim(), (-2.0, 10.0))
     plt.close(fig)
-
-
-def test_plot_dielectric_electrode_frame_titles_and_colorbar(sample_result):
-    fig = plotting.plot_dielectric_electrode_frame(sample_result)
-
-    assert len(fig.axes) == 3
-    assert [ax.get_title() for ax in fig.axes[:-1]] == [
-        r"$\varepsilon_{\perp}$ (normal)",
-        r"$\varepsilon_{\parallel}$ (parallel)",
-    ]
-    assert fig.axes[-1].get_ylabel() == r"$\varepsilon$"
-    plt.close(fig)
-
-
-def test_electrode_frame_does_not_rotate_stored_tensor_twice(sample_result, monkeypatch):
-    """Stored xx and zz already describe the electrode frame."""
-    captured = {}
-    def capture(result, values, **kwargs):
-        captured.update(values)
-    monkeypatch.setattr(plotting, 'plot_fields', capture)
-    plotting.plot_dielectric_electrode_frame(sample_result)
-    np.testing.assert_array_equal(captured[r'$\varepsilon_{\perp}$ (normal)'],
-                                  sample_result.fields['eps_perp_eq'])
-    np.testing.assert_array_equal(captured[r'$\varepsilon_{\parallel}$ (parallel)'],
-                                  sample_result.fields['eps_par_eq'])

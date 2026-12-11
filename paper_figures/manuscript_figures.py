@@ -22,12 +22,13 @@ with app.setup:
     import matplotlib as mpl
     import matplotlib.pyplot as plt
     import numpy as np
-    from matplotlib.colors import LogNorm, Normalize, TwoSlopeNorm, to_rgb
+    from matplotlib.colors import Normalize, TwoSlopeNorm, to_rgb
     from matplotlib.patches import Circle, Rectangle
     from scipy.integrate import trapezoid
     from scipy.interpolate import PchipInterpolator
 
-    from electrode_DSCFT import System, components, constants, physics
+    from electrode_DSCFT import (Ion, Mixture, Solvent, constants, equilibrium, free_energy_curves,
+                                 linear_response, physics, reorganization, saturation_radius)
 
     HERE = Path(__file__).resolve().parent
     OUTPUT = HERE / "output"
@@ -39,11 +40,11 @@ with app.setup:
     RADIUS = 3.31  # Angstrom, common (product) cavity of Fe3+/Fe2+
     DISTANCE = 5.0  # Angstrom, ion center to electrode plane
     D_MAX = 20.0  # Angstrom, the far end of every lambda(d) axis
-    METAL = -1.0  # image-charge factor kappa_im of a grounded metal
+    METAL = -1.0  # image coefficient kappa_im of a grounded metal
     WALL = 0.0  # a solvent-excluding wall without an image charge
     GRID = 200  # bispherical grid points along sigma and tau (pure solvents)
     MIXTURE_GRID = 160  # mixtures; within 0.002 kcal/mol of a 300-point grid
-    SHELL_GRID = 600  # Fig. 2(c): nodes that sample the local density versus |D_R|
+    SHELL_GRID = 600  # Fig. 3(c): nodes that sample the local density versus |D_R|
     # Appendix grid convergence: N x N grids, the curves of panels (c) and (d), and the compositions
     # whose N = 160 errors the appendix quotes.
     CONVERGENCE_GRIDS = (10, 15, 20, 30, 40, 60, 80, 100, 150, 200, 300, 400, 600, 800)
@@ -52,13 +53,13 @@ with app.setup:
     CONVERGENCE_TABLE_FRACTIONS = (0.0, 0.01, 0.02, 0.03, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9,
                                    0.95, 1.0)
 
-    # Components, and the reference system: Fe3+ -> Fe2+ in model water near a grounded metal.
-    WATER = components.Solvent("water")  # mu = 1.85 D, v = 30 A^3, alpha = 1.45 A^3
-    METHANOL = components.Solvent("meoh")  # mu = 1.70 D, v = 67.3 A^3, alpha = 3.29 A^3
-    FE3 = components.Ion(charge=3, radius=RADIUS)
-    FE2 = components.Ion(charge=2, radius=RADIUS)
-    FE_IN_WATER = System([WATER], [1.0], reactant=FE3, product=FE2, distance=DISTANCE,
-                         image_charge_factor=METAL, temperature=TEMPERATURE, grid=GRID)
+    # Components: Fe3+ -> Fe2+ in one cavity, in model water and methanol. The package defaults are the
+    # manuscript's conditions (a grounded metal, T = 300 K, and an N = 200 grid), so calls below give only
+    # the distance and whatever differs from these.
+    WATER = Solvent("water")  # mu = 1.85 D, v = 30 A^3, alpha = 1.45 A^3
+    METHANOL = Solvent("meoh")  # mu = 1.70 D, v = 67.3 A^3, alpha = 3.29 A^3
+    FE3 = Ion(charge=3, radius=RADIUS)
+    FE2 = Ion(charge=2, radius=RADIUS)
     TERMS = ("translation", "mixing", "orientational", "polarization", "field")
 
     # Unit conversions.
@@ -86,17 +87,17 @@ with app.setup:
         "field": r"$\lambda_{\mathrm{field}}$",
     }
     # Ordered parameter families: one hue each, darker for larger values.
-    CAPACITY_BLUES = ["#6BB6DE", "#3A95CB", "#1B74B0", "#0D548E", "#08306B"]
+    DIPOLE_DENSITY_BLUES = ["#6BB6DE", "#3A95CB", "#1B74B0", "#0D548E", "#08306B"]
     CONTRAST_GREENS = ["#8FD1B4", "#4FB28B", "#1E8761", "#0A573B"]
-    SHELL_XMAX = 6.0  # Fig. 2(c): largest distance from the cavity surface, Angstrom
-    # Figs. 3 and 4: the image drop and where DSCFT departs from linear response.
+    SHELL_XMAX = 6.0  # Fig. 3(c): largest distance from the cavity surface, Angstrom
+    # Figs. 4 and 5: the image drop and where DSCFT departs from linear response.
     IMAGE_COLOR = "#C8560E"  # the image excess on the side facing the metal
-    PARTIAL_IMAGES = (-0.75, -0.5, -0.25)  # Fig. 3(c): image-charge factors between the metal and the wall
-    DEPARTURE_TOL = 0.02  # Figs. 3 and 4: a drop "departs" when |DSCFT/linear - 1| reaches 2%
-    ELECTRODE_D_AXIS = 15.0  # Fig. 3: far end of every d axis, Angstrom
-    BAND_LABEL_X = 4.2  # Fig. 3(a): shared left edge of the band labels, Angstrom
+    PARTIAL_IMAGES = (-0.75, -0.5, -0.25)  # Fig. 4(c): image coefficients between the metal and the wall
+    DEPARTURE_TOL = 0.02  # Figs. 4 and 5: a drop "departs" when |DSCFT/linear - 1| reaches 2%
+    ELECTRODE_D_AXIS = 15.0  # Fig. 4: far end of every d axis, Angstrom
+    BAND_LABEL_X = 4.2  # Fig. 4(a): shared left edge of the band labels, Angstrom
     DROP_COLORS = {"wall": "0.55", "image": IMAGE_COLOR, "total": "black"}  # wall, image, and electrode drops
-    DEPARTURE_CAPACITIES = (0.03, 0.06, 0.12, 0.24)  # Fig. 4(a): the Fig. 2 liquids, D/Angstrom^3
+    DEPARTURE_CAPACITIES = (0.03, 0.06, 0.12, 0.24)  # Fig. 5(b): dipole densities mu/v of the Fig. 3 liquids, D/Angstrom^3
     ELECTRODE_GRAY = "0.45"
     ELECTRODE_WIDTH = 2.0  # drawn thickness of the electrode in maps, Angstrom
     # Line widths by role, shared by every figure in the manuscript (points).
@@ -126,22 +127,23 @@ def _():
     # Figures for the electrode-DSCFT manuscript
 
     This notebook regenerates every computed figure of the manuscript from the `electrode_DSCFT`
-    package: the six Results figures and the two appendix figures. Figures 1 to 6 here are, in order,
-    the manuscript figures labeled `fig:res_ion`, `fig:res_capacity`, `fig:res_electrode_image`,
-    `fig:res_electrode_departure`, `fig:res_nonpolar`, and `fig:res_water_methanol` with `fig:res_md_wells`;
+    package: the seven computed Results figures and the two appendix figures. Figures 2 to 8 here are the
+    manuscript figures of the same numbers, labeled `fig:res_ion`, `fig:res_capacity`, `fig:res_electrode_water`,
+    `fig:res_electrode_shell`, `fig:res_nonpolar`, `fig:res_water_methanol`, and `fig:res_md_wells`;
     the appendix figures are `fig:app_convergence` and `fig:md_volume_equilibration`. The last cell
     tabulates every number the text quotes from these calculations and writes it to
     `paper_figures/output/numbers.txt`. The literature benchmarks of the appendix are in
     `paper_figures/benchmarks.py`. Each figure sets up its
-    solvents and ions, builds a `System` (composition, distance, image factor, grid), and asks the
-    package for every reorganization energy, local field, composition, and energy density:
+    ions and solvents (a `Solvent` or a `Mixture`) and asks the package for every reorganization
+    energy, local field, composition, and energy density:
 
-    - `system.reorganization()` for $\lambda=G^{\mathrm{P|R}}-G^{\mathrm P}$, its signed terms, both states,
-      the contribution of each grid node, and the linear-response partner on the same grid,
-    - `system.equilibrium(ion)` for local fields, permittivities, alignment, and compositions,
-    - `system.replace(distance=None)` for bulk, `system.saturation_radius()` for $r_{\rm shell}$,
-      `system.free_energy_curves(zeta)` for the diabatic curves, and `system.linear_response()` and
-      `physics.mixing_rule_permittivities` for the analytic linear references.
+    - `reorganization(reactant, product, solvent, distance=d)` for $\lambda=G^{\mathrm{P|R}}-G^{\mathrm P}$,
+      its signed terms, both states, the contribution of each grid node, and the linear-response partner
+      on the same grid; `distance=None` is bulk and `image_coefficient=0` a wall without an image,
+    - `equilibrium(ion, solvent, distance=d)` for local fields, permittivities, alignment, and compositions,
+    - `saturation_radius(reactant, product, solvent)` for $r_{\rm shell}$,
+      `free_energy_curves(reactant, product, solvent, zeta, distance=d)` for the diabatic curves, and
+      `linear_response(...)` and `physics.mixing_rule_permittivities` for the analytic linear references.
 
     **Run it** from the repository root with `uv run marimo edit paper_figures/manuscript_figures.py`
     (interactive) or `uv run python paper_figures/manuscript_figures.py` (script). A full run takes a
@@ -252,7 +254,7 @@ def cached(compute, *args):
     """compute(*args), saved in CACHE and reused while nothing it depends on has changed.
 
     The key hashes the source of compute and of every notebook function and setup
-    constant it reaches by name, the electrode_DSCFT package source, the files in
+    constant it reaches by name, the electrode_DSCFT source and data tables, the files in
     DATA, and the arguments. Plotting functions are not reached from the compute
     functions, so changing a figure's style reuses its saved data.
     """
@@ -280,7 +282,8 @@ def cached(compute, *args):
     digest = hashlib.sha256()
     for name in sorted(reached):
         digest.update(definitions[name].encode())
-    for path in sorted(Path(physics.__file__).parent.glob("*.py")) + sorted(DATA.glob("*")):
+    package = Path(physics.__file__).parent
+    for path in sorted(package.glob("*.py")) + sorted(package.glob("data/*.yaml")) + sorted(DATA.glob("*")):
         digest.update(path.name.encode() + path.read_bytes())
     digest.update(pickle.dumps(args))
     path = CACHE / f"{compute.__name__}-{digest.hexdigest()[:16]}.pkl"
@@ -377,8 +380,7 @@ def electrode(ax, name, ylim):
 @app.function
 def couple(q_reactant, q_product, radius=RADIUS):
     """Reactant and product ions of the given charges (e) in one cavity of radius (Angstrom)."""
-    return dict(reactant=components.Ion(charge=q_reactant, radius=radius),
-                product=components.Ion(charge=q_product, radius=radius))
+    return Ion(charge=q_reactant, radius=radius), Ion(charge=q_product, radius=radius)
 
 
 @app.cell
@@ -390,7 +392,7 @@ def _():
 @app.cell(hide_code=True)
 def _():
     mo.md(r"""
-    ## Figure 1. Vary the ion: alignment, saturation, and reorganization
+    ## Figure 2. Vary the ion: alignment, saturation, and reorganization
 
     (a) $\varepsilon_{\mathrm r}/\varepsilon_{\mathrm s}$, where
     $\varepsilon_{\mathrm r}=|\mathbf D|/(\varepsilon_0|\mathbf E|)$ is the constitutive ratio (not the
@@ -409,34 +411,33 @@ def _():
 
 
 @app.function
-def compute_figure1():
-    water = FE_IN_WATER.replace(grid=400)
+def compute_figure2():
 
     # (a) Equilibrium around +3 near the metal, on the solver's own grid: the
     # scalar eps_r and the static tensor's in-plane (xx) and normal (zz) parts.
-    state = water.equilibrium(FE3)
+    state = equilibrium(FE3, WATER, distance=DISTANCE, grid=400)
     response_map = dict(x=state.x, z=state.z, eps_r=state.fields["eps_eq"],
                         eps_par=state.fields["eps_par_eq"], eps_perp=state.fields["eps_perp_eq"])
 
     # (b) The grid row tau = 0 is the outward normal ray above the cavity.
     rays = {}
     for q in (1, 2, 3, 4):
-        s = water.equilibrium(components.Ion(charge=q, radius=RADIUS))
+        s = equilibrium(Ion(charge=q, radius=RADIUS), WATER, distance=DISTANCE, grid=400)
         rays[q] = (s.z[-1] - DISTANCE - RADIUS, s.alignment(WATER)[-1])
 
     # (c) Reorganization versus cavity radius for four reductions.
     radii = np.linspace(1.0, 4.8, 39)
     lam = {
-        q: np.array([FE_IN_WATER.replace(**couple(q, q - 1, a)).reorganization().total for a in radii])
-        for q in mo.status.progress_bar((1, 2, 3, 4), title="Fig. 1(c)")
+        q: np.array([reorganization(*couple(q, q - 1, a), WATER, distance=DISTANCE).total for a in radii])
+        for q in mo.status.progress_bar((1, 2, 3, 4), title="Fig. 2(c)")
     }
-    linear = np.array([FE_IN_WATER.replace(**couple(1, 0, a)).linear_response() for a in radii])
-    return dict(eps=FE_IN_WATER.bulk_permittivities(), map=response_map, rays=rays, radii=radii,
+    linear = np.array([linear_response(*couple(1, 0, a), WATER, distance=DISTANCE) for a in radii])
+    return dict(eps=WATER.permittivities(), map=response_map, rays=rays, radii=radii,
                 lam=lam, linear=linear)
 
 
 @app.function
-def plot_figure1(data):
+def plot_figure2(data):
     h, b = PANEL_HEIGHT, PANEL_BOTTOM
     left_a = 0.48
     # The map ends at z = 15 A, so its colorbar labels keep the same clearance from (b)'s axis
@@ -541,13 +542,13 @@ def plot_figure1(data):
 
 @app.cell
 def _():
-    figure1 = cached(compute_figure1)
-    return (figure1,)
+    figure2 = cached(compute_figure2)
+    return (figure2,)
 
 
 @app.cell
-def _(figure1, style):
-    _fig = plot_figure1(figure1)
+def _(figure2, style):
+    _fig = plot_figure2(figure2)
     _png = save_figure(_fig, "fig_results_ion")
     plt.close(_fig)
     mo.image(src=str(_png), width=900)
@@ -557,7 +558,7 @@ def _(figure1, style):
 @app.cell(hide_code=True)
 def _():
     mo.md(r"""
-    ## Figure 2. Vary the solvent: identical permittivities, different capacities
+    ## Figure 3. Vary the solvent: identical permittivities, different dipole densities
 
     Four model liquids share $\varepsilon_\infty=1.8$ and $\varepsilon_{\mathrm s}=8$ but differ in the
     dipole density $\bar\mu/v$, which is the saturated orientational polarization. The values double
@@ -568,7 +569,7 @@ def _():
     (a) Pure-solvent constitutive law $P_{\mathrm{or}}=(\bar\mu/v)\,L(\beta\bar\mu E)$, on log axes.
     (b) $\lambda$ versus $d$ for $+3\to+2$, $a=3.31$ Å, metal.
     (c) $\lambda$ per spherical shell of radius $r$ around the ion, $\mathrm d\lambda/\mathrm dr$,
-    versus distance from the cavity surface $r-a$ (as in Fig. 1(b)), at $d=5$ Å from the metal.
+    versus distance from the cavity surface $r-a$ (as in Fig. 2(b)), at $d=5$ Å from the metal.
     Each curve integrates to its value in (b) at $d=5$ Å.
     Beyond $r=d$ part of each shell lies inside the electrode, so every curve has a kink there,
     the linear one included.
@@ -580,10 +581,10 @@ def _():
 
 
 @app.function
-def compute_figure2():
+def compute_figure3():
     capacities = (0.03, 0.06, 0.12, 0.24)  # doubling, D/Angstrom^3
     eps_inf, eps_s = 1.8, 8.0
-    liquids = [components.Solvent.from_permittivities(eps_inf, eps_s, c, TEMPERATURE) for c in capacities]
+    liquids = [Solvent.from_permittivities(eps_inf, eps_s, c, TEMPERATURE) for c in capacities]
 
     # (a) Saturating constitutive law and its infinite-capacity linear limit.
     E = np.geomspace(1e-3, 10, 600)  # V/Angstrom
@@ -594,24 +595,22 @@ def compute_figure2():
     # Angstrom, from just off contact (1.03a, as in the other lambda(d) sweeps) out to 9a.
     distances = np.r_[1.03, np.linspace(1.1, 9.0, 80)] * RADIUS
     lam = [
-        np.array([FE_IN_WATER.replace(solvents=[s], distance=d).reorganization().total for d in distances])
-        for s in mo.status.progress_bar(liquids, title="Fig. 2(b)")
+        np.array([reorganization(FE3, FE2, s, distance=d).total for d in distances])
+        for s in mo.status.progress_bar(liquids, title="Fig. 3(b)")
     ]
-    linear = np.array(
-        [FE_IN_WATER.replace(solvents=[liquids[0]], distance=d).linear_response() for d in distances]
-    )
+    linear = np.array([linear_response(FE3, FE2, liquids[0], distance=d) for d in distances])
     # (c) lambda per shell around the ion at d = 5 A from the metal.
     r_minus_a = np.linspace(0.0, SHELL_XMAX, 401)  # Angstrom from the cavity surface
     shells, shell_checks = [], []
-    for s in mo.status.progress_bar(liquids, title="Fig. 2(c)"):
-        rx = FE_IN_WATER.replace(solvents=[s], grid=SHELL_GRID).reorganization()
-        shells.append(rx.shell_profile(r_minus_a))
+    for s in mo.status.progress_bar(liquids, title="Fig. 3(c)"):
+        reorg = reorganization(FE3, FE2, s, distance=DISTANCE, grid=SHELL_GRID)
+        shells.append(reorg.shell_profile(r_minus_a))
         # Check: the plotted shells hold the solver's lambda from nodes inside r = a + SHELL_XMAX.
-        r_nodes = np.hypot(rx.frozen.x, rx.frozen.z - DISTANCE)
+        r_nodes = np.hypot(reorg.frozen.x, reorg.frozen.z - DISTANCE)
         shell_checks.append((trapezoid(shells[-1], r_minus_a),
-                             float(rx.node_contributions[r_nodes <= RADIUS + SHELL_XMAX].sum()),
-                             float(rx.node_contributions.sum())))
-    shell_linear = rx.linear_shell_profile(r_minus_a)  # the same for every liquid
+                             float(reorg.node_contributions[r_nodes <= RADIUS + SHELL_XMAX].sum()),
+                             float(reorg.node_contributions.sum())))
+    shell_linear = reorg.linear_shell_profile(r_minus_a)  # the same for every liquid
     parameters = [(s.dipole_moment_D, s.molecular_volume_A3, s.polarizability_A3) for s in liquids]
     return dict(capacities=capacities, parameters=parameters, E=E, P=polarization,
                 P_linear=linear_polarization, d=distances, lam=lam, linear=linear,
@@ -619,17 +618,17 @@ def compute_figure2():
 
 
 @app.function
-def plot_figure2(data):
+def plot_figure3(data):
     fig, (ax_a, ax_b, ax_c) = three_panels()
-    caps = data["capacities"]
+    densities = data["capacities"]  # mu/v, D/Angstrom^3
 
     # (a) On log axes the linear limit is a straight line, each liquid leaves it
-    # near beta*mu*E ~ 1, and the doubling capacities are evenly spaced plateaus.
+    # near beta*mu*E ~ 1, and the doubling dipole densities are evenly spaced plateaus.
     # The linear limit is drawn on top so the converging liquids do not hide it.
     # The liquids are slightly transparent so the dashed linear limit shows where they overlap it.
     blue = dict(alpha=0.75)
     linear_line = ax_a.plot(data["E"], data["P_linear"], zorder=3, **LINEAR)[0]
-    lines = [ax_a.plot(data["E"], P, color=color, **blue)[0] for color, P in zip(CAPACITY_BLUES, data["P"])]
+    lines = [ax_a.plot(data["E"], P, color=color, **blue)[0] for color, P in zip(DIPOLE_DENSITY_BLUES, data["P"])]
     # Slope-1 guide below the curves: P_or is proportional to E at weak field.
     E_guide = np.array([1.5e-2, 1.5e-1])
     P_guide = np.interp(E_guide, data["E"], data["P_linear"]) / 4
@@ -639,7 +638,7 @@ def plot_figure2(data):
     # One legend for all panels (the colors are the same liquids), ordered as the curves.
     ax_a.legend(
         [linear_line, *lines[::-1]],
-        [r"$\infty$ (linear response)", *[f"{round(c * DEBYE_PER_A3, 1):g}" for c in caps[::-1]]],
+        [r"$\infty$ (linear response)", *[f"{round(c * DEBYE_PER_A3, 1):g}" for c in densities[::-1]]],
         title=r"$\bar\mu/v$ (C/m$^2$)", loc="upper left", alignment="left", handlelength=1.3,
         handletextpad=0.45, borderaxespad=0.7, labelspacing=0.2, title_fontsize=LABEL_SIZE, fontsize=LABEL_SIZE,
     )
@@ -650,16 +649,16 @@ def plot_figure2(data):
 
     x = data["d"]
     ax_b.plot(x, data["linear"], zorder=3, **LINEAR)
-    for color, lam in zip(CAPACITY_BLUES, data["lam"]):
+    for color, lam in zip(DIPOLE_DENSITY_BLUES, data["lam"]):
         ax_b.plot(x, lam, color=color, **blue)
     ax_b.set(xlim=(x[0], D_MAX), ylim=(3, 22), xticks=[5, 10, 15, 20], yticks=[5, 10, 15, 20])
     ax_b.set_xlabel(r"$d$ (Å)")
     ax_b.set_ylabel(r"$\lambda$ (kcal/mol)")
 
-    # (c) Distance from the cavity surface in Angstrom, as in Fig. 1(b).
+    # (c) Distance from the cavity surface in Angstrom, as in Fig. 2(b).
     r = data["r_minus_a"]
     ax_c.plot(r, data["shell_linear"], zorder=3, **LINEAR)
-    for color, shell in zip(CAPACITY_BLUES, data["shells"]):
+    for color, shell in zip(DIPOLE_DENSITY_BLUES, data["shells"]):
         ax_c.plot(r, shell, color=color, **blue)
     contact = DISTANCE - RADIUS
     ax_c.axvline(contact, zorder=1, **REFERENCE)
@@ -676,13 +675,13 @@ def plot_figure2(data):
 
 @app.cell
 def _():
-    figure2 = cached(compute_figure2)
-    return (figure2,)
+    figure3 = cached(compute_figure3)
+    return (figure3,)
 
 
 @app.cell
-def _(figure2, style):
-    _fig = plot_figure2(figure2)
+def _(figure3, style):
+    _fig = plot_figure3(figure3)
     _png = save_figure(_fig, "fig_results_capacity")
     plt.close(_fig)
     mo.image(src=str(_png), width=900)
@@ -744,7 +743,7 @@ def hide_under(ax, Z, X, F, texts, pad=1.6):
 @app.cell(hide_code=True)
 def _():
     mo.md(r"""
-    ## Figure 3. How the electrode departs from linear response in water
+    ## Figure 4. How the electrode departs from linear response in water
 
     Model water, $+3\to+2$, $a=3.31$ Å. Drops in $\lambda$ caused by the electrode, with the second argument
     $\kappa_{\rm im}$: the wall drop $\Delta\lambda^{\rm wall}=\lambda(\infty)-\lambda(d,0)$, the image drop
@@ -766,21 +765,21 @@ def _():
     largest for $\kappa_{\rm im}=0$ (first order in $1/N$) and cancels in the ratios. The bulk reference is a wall
     $50a$ away plus the analytic linear remainder; on the default grid it leaves the wall ratio about 0.0015 below 1
     at 20 Å, far below the 2% threshold. Absolute image drops quoted in the text use the ratio times the exact
-    linear drop from `system.linear_response()`.
+    linear drop from `linear_response`.
     """)
     return
 
 
 @app.function
-def image_drops(system, distance):
+def image_drops(reactant, product, solvent, distance):
     """Wall and metal lambda, their same-grid linear partners, and the node-by-node image excess (kcal/mol).
 
     Returns (lam, lin, facing, far): lam and lin map 'wall'/'metal' to DSCFT and linear-response
     lambda summed over the same grid; facing and far are the DSCFT-minus-linear image drop of the
     solvent with z < d (between the ion center and the metal) and z > d.
     """
-    metal = system.replace(distance=distance, image_charge_factor=METAL).reorganization()
-    wall = system.replace(distance=distance, image_charge_factor=WALL).reorganization()
+    metal = reorganization(reactant, product, solvent, distance=distance)
+    wall = reorganization(reactant, product, solvent, distance=distance, image_coefficient=WALL)
     lam = {"wall": wall.total, "metal": metal.total}
     lin = {"wall": wall.linear_total, "metal": metal.linear_total}
     excess = ((wall.node_contributions - wall.linear_node_contributions)
@@ -790,22 +789,23 @@ def image_drops(system, distance):
 
 
 @app.function
-def shell_share(system, distance, kappa, r_shell):
+def shell_share(distance, kappa, r_shell):
     """DSCFT and same-grid linear lambda (kcal/mol), and the share of the linear one from r < r_shell."""
-    rx = system.replace(distance=distance, image_charge_factor=kappa).reorganization()
-    inside = np.hypot(rx.frozen.z - distance, rx.frozen.x) < r_shell
-    return rx.total, rx.linear_total, float(np.nan_to_num(rx.linear_node_contributions)[inside].sum()) / rx.linear_total
+    reorg = reorganization(FE3, FE2, WATER, distance=distance, image_coefficient=kappa)
+    inside = np.hypot(reorg.frozen.z - distance, reorg.frozen.x) < r_shell
+    return (reorg.total, reorg.linear_total,
+            float(np.nan_to_num(reorg.linear_node_contributions)[inside].sum()) / reorg.linear_total)
 
 
 @app.function
-def bulk_density_curve(system):
+def bulk_density_curve():
     """Local reorganization density (kcal/mol/Angstrom^3) versus |D_R| (C/m^2) around the ion in bulk.
 
     Read off the grid near a wall 20 A away, where the solvent near the ion is bulk-like, as
-    system.saturation_radius() does.
+    saturation_radius does.
     """
-    rx = system.replace(distance=20.0, image_charge_factor=WALL).reorganization()
-    D, w = rx.frozen.equilibrium_displacement.ravel(), rx.density().ravel()
+    reorg = reorganization(FE3, FE2, WATER, distance=20.0, image_coefficient=WALL)
+    D, w = reorg.frozen.equilibrium_displacement.ravel(), reorg.density().ravel()
     ok = np.isfinite(w) & (D > 0)
     D_sorted, index = np.unique(D[ok], return_index=True)
     D_curve = np.geomspace(D_sorted[0], D_sorted[-1], 2000)
@@ -834,32 +834,31 @@ def ratio_peak(d, ratio):
 
 
 @app.function
-def compute_figure3():
-    water = FE_IN_WATER
-    eps_inf, eps_s = water.bulk_permittivities()
+def compute_figure4():
+    eps_inf, eps_s = WATER.permittivities()
 
     # (a), (b) Wall, image, and electrode drops versus d (Angstrom), 0.1 A apart near the electrode.
     distances = np.round(np.r_[1.03 * RADIUS, np.arange(3.5, 6.01, 0.1), np.arange(6.4, 8.01, 0.4),
                                np.arange(9.0, 14.01, 1.0), 16.0, 18.0, D_MAX], 3)
-    rows = [image_drops(water, x) for x in mo.status.progress_bar(distances, title="Fig. 3(a, b)")]
+    rows = [image_drops(FE3, FE2, WATER, x) for x in mo.status.progress_bar(distances, title="Fig. 4(a, b)")]
     lam = {k: np.array([r[0][k] for r in rows]) for k in ("wall", "metal")}
     lin = {k: np.array([r[1][k] for r in rows]) for k in ("wall", "metal")}
     facing, far_side = np.array([r[2] for r in rows]), np.array([r[3] for r in rows])
-    in_bulk = water.replace(distance=None).reorganization()
+    in_bulk = reorganization(FE3, FE2, WATER, distance=None)
     bulk, bulk_lin = in_bulk.total, in_bulk.linear_total
     drops = {"wall": (bulk - lam["wall"], bulk_lin - lin["wall"]),
              "image": (lam["wall"] - lam["metal"], lin["wall"] - lin["metal"]),
              "total": (bulk - lam["metal"], bulk_lin - lin["metal"])}
     ratio = {k: dscft / linear for k, (dscft, linear) in drops.items()}
     excess = {k: dscft - linear for k, (dscft, linear) in drops.items()}
-    exact = {name: np.array([water.replace(distance=x, image_charge_factor=kappa).linear_response()
+    exact = {name: np.array([linear_response(FE3, FE2, WATER, distance=x, image_coefficient=kappa)
                              for x in distances])
              for name, kappa in (("wall", WALL), ("metal", METAL))}
 
     # The inner shell, from the local density versus |D_R|.
-    r_onset = water.saturation_radius()
+    r_onset = saturation_radius(FE3, FE2, WATER)
     D_onset = 3 * D_UNIT / r_onset**2
-    D_curve, density_curve = bulk_density_curve(water)
+    D_curve, density_curve = bulk_density_curve()
 
     def bulk_inside(D_min):
         """Bulk lambda from solvent with |D_R| > D_min, dV = 2 pi r^3 dln|D_R|."""
@@ -873,8 +872,8 @@ def compute_figure3():
     # (c) lambda over linear response from the metal to the wall, and the share s of lambda_lin
     # from the saturated shell. In bulk s = 1 - a/r_shell, since linear lambda goes as 1/a - 1/r.
     kappas = (METAL, *PARTIAL_IMAGES, WALL)
-    rows = {k: np.array([shell_share(water, x, k, r_onset) for x in distances])
-            for k in mo.status.progress_bar(kappas, title="Fig. 3(c)")}
+    rows = {k: np.array([shell_share(x, k, r_onset) for x in distances])
+            for k in mo.status.progress_bar(kappas, title="Fig. 4(c)")}
     family = {k: rows[k][:, 0] / rows[k][:, 1] for k in kappas}
     share = {k: rows[k][:, 2] for k in kappas}
     s_all = np.r_[[1 - RADIUS / r_onset], np.concatenate([share[k] for k in kappas])]
@@ -885,7 +884,7 @@ def compute_figure3():
 
     return dict(eps=(eps_inf, eps_s), d=distances, lam=lam, lin=lin, exact=exact, bulk=bulk, bulk_lin=bulk_lin,
                 family=family, share=share, bulk_share=1 - RADIUS / r_onset, collapse=collapse,
-                bulk_linear=water.replace(distance=None).linear_response(), ratio=ratio, excess=excess,
+                bulk_linear=linear_response(FE3, FE2, WATER, distance=None), ratio=ratio, excess=excess,
                 facing=facing, far=far_side,
                 departure={k: departure_distance(distances, y) for k, y in ratio.items()},
                 peak={k: ratio_peak(distances, ratio[k]) for k in ("image", "total")},
@@ -923,7 +922,7 @@ def band_label(ax, x, text, color, lower, upper, steps=8):
 
 
 @app.function
-def plot_figure3(data):
+def plot_figure4(data):
     fig, (ax_a, ax_b, ax_c) = three_panels()
     x, d_max = data["d"], ELECTRODE_D_AXIS
     ticks = [5, 10, 15]
@@ -997,13 +996,13 @@ def plot_figure3(data):
 
 @app.cell
 def _():
-    figure3 = cached(compute_figure3)
-    return (figure3,)
+    figure4 = cached(compute_figure4)
+    return (figure4,)
 
 
 @app.cell
-def _(figure3, style):
-    _fig = plot_figure3(figure3)
+def _(figure4, style):
+    _fig = plot_figure4(figure4)
     _png = save_figure(_fig, "fig_results_electrode_water")
     plt.close(_fig)
     mo.image(src=str(_png), width=900)
@@ -1013,15 +1012,15 @@ def _(figure3, style):
 @app.cell(hide_code=True)
 def _():
     mo.md(r"""
-    ## Figure 4. The shell radius sets where the electrode departs
+    ## Figure 5. The shell radius sets where the electrode departs
 
-    $+3\to+2$ unless stated, $a=3.31$ Å, drops as in Fig. 3.
+    $+3\to+2$ unless stated, $a=3.31$ Å, drops as in Fig. 4.
     (a) Electrode drop over linear response, $\Delta\lambda/\Delta\lambda_{\rm lin}$, in model water,
     $+1\to0$ to $+4\to+3$.
-    (b) The same for $+3\to+2$ in the Fig. 2 liquids
+    (b) The same for $+3\to+2$ in the Fig. 3 liquids
     ($\varepsilon_\infty=1.8$, $\varepsilon_{\rm s}=8$, $\bar\mu/v=0.1$ to $0.8$ C/m$^2$).
     (c) The distance at which each ratio first departs from 1 by 2%, coming in from far away, against $r_{\rm shell}$
-    (Fig. 3), for every system with an inner shell; the $0.8$ C/m$^2$ liquid and $+1\to0$ have none. Dotted lines are
+    (Fig. 4), for every system with an inner shell; the $0.8$ C/m$^2$ liquid and $+1\to0$ have none. Dotted lines are
     least-squares fits through the origin. The wall ratio of the two thinnest shells never reaches 2%: their
     departure would lie at $d<a$ (shaded). Each sweep runs to 40 Å, so every 2% crossing is bracketed.
     """)
@@ -1029,26 +1028,24 @@ def _():
 
 
 @app.function
-def compute_figure4():
-    systems = {
-        f"cap{c:g}": FE_IN_WATER.replace(
-            solvents=[components.Solvent.from_permittivities(1.8, 8.0, c, TEMPERATURE)])
-        for c in DEPARTURE_CAPACITIES
-    }
-    systems.update({f"water{q}": FE_IN_WATER.replace(**couple(q, q - 1)) for q in (1, 2, 3, 4)})
+def compute_figure5():
+    # Each case is a (reactant, product, solvent) triple.
+    cases = {f"cap{c:g}": (FE3, FE2, Solvent.from_permittivities(1.8, 8.0, c, TEMPERATURE))
+             for c in DEPARTURE_CAPACITIES}
+    cases.update({f"water{q}": (*couple(q, q - 1), WATER) for q in (1, 2, 3, 4)})
     distances = np.round(np.r_[1.03 * RADIUS, np.arange(3.6, 8.01, 0.2), np.arange(9.0, 14.01, 1.0),
                                16.0, 18.0, 20.0, 22.0, 25.0, 28.0, 32.0, 36.0, 40.0], 3)
     out = {}
-    for name, system in mo.status.progress_bar(list(systems.items()), title="Fig. 4"):
-        rows = [image_drops(system, x) for x in distances]
+    for name, case in mo.status.progress_bar(list(cases.items()), title="Fig. 5"):
+        rows = [image_drops(*case, x) for x in distances]
         lam = {k: np.array([row[0][k] for row in rows]) for k in ("wall", "metal")}
         lin = {k: np.array([row[1][k] for row in rows]) for k in ("wall", "metal")}
-        in_bulk = system.replace(distance=None).reorganization()
+        in_bulk = reorganization(*case, distance=None)
         bulk, bulk_lin = in_bulk.total, in_bulk.linear_total
         ratio = {"wall": (bulk - lam["wall"]) / (bulk_lin - lin["wall"]),
                  "image": (lam["wall"] - lam["metal"]) / (lin["wall"] - lin["metal"]),
                  "total": (bulk - lam["metal"]) / (bulk_lin - lin["metal"])}
-        r_shell = system.saturation_radius()
+        r_shell = saturation_radius(*case)
         out[name] = dict(d=distances, ratio=ratio, r_shell=np.inf if r_shell is None else r_shell,
                          departure={k: departure_distance(distances, y) for k, y in ratio.items()},
                          peak={k: ratio_peak(distances, ratio[k]) for k in ("image", "total")})
@@ -1064,12 +1061,12 @@ def compute_figure4():
 
 
 @app.function
-def plot_figure4(data):
+def plot_figure5(data):
     fig, (ax_a, ax_b, ax_c) = three_panels()
     S = data["systems"]
-    caps = [f"cap{c:g}" for c in DEPARTURE_CAPACITIES]
+    models = [f"cap{c:g}" for c in DEPARTURE_CAPACITIES]  # the four model liquids
     charges = ["water1", "water2", "water3", "water4"]
-    colors = {**dict(zip(caps, CAPACITY_BLUES)), **{f"water{q}": CHARGE_COLORS[q] for q in (1, 2, 3, 4)}}
+    colors = {**dict(zip(models, DIPOLE_DENSITY_BLUES)), **{f"water{q}": CHARGE_COLORS[q] for q in (1, 2, 3, 4)}}
 
     def ratio_panel(ax, names, labels):
         ax.axhline(1, zorder=1, **LINEAR)
@@ -1082,7 +1079,7 @@ def plot_figure4(data):
         ax.set_xlabel(r"$d$ (Å)")
 
     def legend(ax, title):
-        # Highest value on top, as in Fig. 2.
+        # Highest value on top, as in Fig. 3.
         handles, labels = ax.get_legend_handles_labels()
         ax.legend(handles[::-1], labels[::-1], loc="lower right", title=title, title_fontsize=LABEL_SIZE,
                   handlelength=1.6, borderaxespad=0.7, labelspacing=0.25, handletextpad=0.5)
@@ -1091,7 +1088,7 @@ def plot_figure4(data):
     ratio_panel(ax_a, charges, [r"$+1\to0$", r"$+2\to+1$", r"$+3\to+2$", r"$+4\to+3$"])
     legend(ax_a, "water")
     ax_a.set_ylabel(r"$\Delta\lambda/\Delta\lambda_{\mathrm{lin}}$")
-    ratio_panel(ax_b, caps, [f"{round(c * DEBYE_PER_A3, 1):g}" for c in DEPARTURE_CAPACITIES])
+    ratio_panel(ax_b, models, [f"{round(c * DEBYE_PER_A3, 1):g}" for c in DEPARTURE_CAPACITIES])
     legend(ax_b, r"$\bar\mu/v$ (C/m$^2$)")
 
     # (c) Departure distances of the wall, image, and electrode drops versus r_shell.
@@ -1103,7 +1100,7 @@ def plot_figure4(data):
     for key in ("image", "total", "wall"):
         k = data["fits"][key]
         ax_c.plot(xx, k * xx, color=DROP_COLORS[key], lw=THIN_WIDTH, ls=(0, (1, 1.5)), zorder=1)
-        for name in caps + charges:
+        for name in models + charges:
             y = S[name]["departure"][key]
             if name in data["shells"] and np.isfinite(y):
                 water_like = name in charges
@@ -1122,13 +1119,13 @@ def plot_figure4(data):
 
 @app.cell
 def _():
-    figure4 = cached(compute_figure4)
-    return (figure4,)
+    figure5 = cached(compute_figure5)
+    return (figure5,)
 
 
 @app.cell
-def _(figure4, style):
-    _fig = plot_figure4(figure4)
+def _(figure5, style):
+    _fig = plot_figure5(figure5)
     _png = save_figure(_fig, "fig_results_electrode_shell")
     plt.close(_fig)
     mo.image(src=str(_png), width=900)
@@ -1138,7 +1135,7 @@ def _(figure4, style):
 @app.cell(hide_code=True)
 def _():
     mo.md(r"""
-    ## Figure 5. Nonpolar mixtures: composition-only reorganization
+    ## Figure 6. Nonpolar mixtures: composition-only reorganization
 
     $\bar\mu_{\rm A}=\bar\mu_{\rm B}=0$, $v_{\rm A}=v_{\rm B}=70$ Å$^3$, $\alpha_{\rm B}=4$ Å$^3$;
     $+3\to+2$, $a=3.31$ Å, $d=5$ Å, metal.
@@ -1153,8 +1150,8 @@ def _():
 @app.function
 def nonpolar_pair(ratio):
     """Solvents A and B with no permanent dipole, equal volumes, alpha_A/alpha_B = ratio."""
-    return [components.Solvent(name="A", dipole_moment=0.0, molecular_volume=70.0, polarizability=4.0 * ratio),
-            components.Solvent(name="B", dipole_moment=0.0, molecular_volume=70.0, polarizability=4.0)]
+    return (Solvent(name="A", dipole_moment=0.0, molecular_volume=70.0, polarizability=4.0 * ratio),
+            Solvent(name="B", dipole_moment=0.0, molecular_volume=70.0, polarizability=4.0))
 
 
 @app.function
@@ -1166,33 +1163,33 @@ def endpoint_prefactor(pair, pure):
     Here u = beta (alpha_A - alpha_B) E^2 / 2 at the pure solvent's equilibrium
     field E, and C = (RT/v) * integral of [h(u_R) - h(u_P)] over the solvent.
     """
-    fractions = [0.0, 1.0] if pure == "B" else [1.0, 0.0]
+    A, B = pair
+    solvent = Mixture({A: 0.0, B: 1.0}) if pure == "B" else Mixture({A: 1.0, B: 0.0})
     h = (lambda u: u * np.exp(u) - np.exp(u) + 1) if pure == "B" else (lambda u: 1 - (1 + u) * np.exp(-u))
     beta = constants.calculate_beta(TEMPERATURE)
     delta_alpha = pair[0].polarizability_si - pair[1].polarizability_si
-    system = FE_IN_WATER.replace(solvents=pair, volume_fractions=fractions, grid=400)
-    states = [system.equilibrium(ion) for ion in (FE3, FE2)]
+    states = [equilibrium(ion, solvent, distance=DISTANCE, grid=400) for ion in (FE3, FE2)]
     u = [0.5 * beta * delta_alpha * (s.equilibrium_field_V_per_A * 1e10) ** 2 for s in states]
     return float(np.sum((h(u[0]) - h(u[1])) * states[0].node_volumes)
                  / (KCAL_BETA * pair[0].molecular_volume_A3))
 
 
 @app.function
-def compute_figure5():
+def compute_figure6():
     ratios = (1.0, 1.05, 1.10, 1.15, 1.20)
     phi = np.r_[0.0, 0.0025, 0.005, 0.01, 0.02, 0.03, 0.04, 0.06, 0.08, np.linspace(0.1, 1.0, 19)]
     lam = {}
-    for ratio in mo.status.progress_bar(ratios, title="Fig. 5(a)"):
-        mixture = FE_IN_WATER.replace(solvents=nonpolar_pair(ratio), volume_fractions=[0.5, 0.5],
-                                      grid=MIXTURE_GRID)
-        reorganizations = [mixture.replace(volume_fractions=[x, 1 - x]).reorganization() for x in phi]
-        lam[ratio] = np.array([rx.total for rx in reorganizations])
+    for ratio in mo.status.progress_bar(ratios, title="Fig. 6(a)"):
+        A, B = nonpolar_pair(ratio)
+        reorganizations = [reorganization(FE3, FE2, Mixture({A: x, B: 1 - x}), distance=DISTANCE, grid=MIXTURE_GRID)
+                           for x in phi]
+        lam[ratio] = np.array([r.total for r in reorganizations])
         if ratio == 1.10:
             # Keep this contrast's terms and surface compositions for panels (b) and (c).
-            decomposition = {k: np.array([rx.terms[k] for rx in reorganizations]) for k in TERMS}
+            decomposition = {k: np.array([r.terms[k] for r in reorganizations]) for k in TERMS}
             decomposition["total"] = lam[ratio]
-            surface_R = np.array([rx.frozen.surface_average("A") for rx in reorganizations])
-            surface_P = np.array([rx.product.surface_average("A") for rx in reorganizations])
+            surface_R = np.array([r.frozen.surface_average("A") for r in reorganizations])
+            surface_P = np.array([r.product.surface_average("A") for r in reorganizations])
     pair = nonpolar_pair(1.10)
     guides = dict(C0=endpoint_prefactor(pair, "B"), C1=endpoint_prefactor(pair, "A"))
     return dict(ratios=ratios, phi=phi, lam=lam, surface_R=surface_R,
@@ -1200,7 +1197,7 @@ def compute_figure5():
 
 
 @app.function
-def plot_figure5(data):
+def plot_figure6(data):
     fig, (ax_a, ax_b, ax_c) = three_panels()
     phi = data["phi"]
     fine = np.linspace(0, 1, 401)
@@ -1287,13 +1284,13 @@ def plot_figure5(data):
 
 @app.cell
 def _():
-    figure5 = cached(compute_figure5)
-    return (figure5,)
+    figure6 = cached(compute_figure6)
+    return (figure6,)
 
 
 @app.cell
-def _(figure5, style):
-    _fig = plot_figure5(figure5)
+def _(figure6, style):
+    _fig = plot_figure6(figure6)
     _png = save_figure(_fig, "fig_results_nonpolar")
     plt.close(_fig)
     mo.image(src=str(_png), width=900)
@@ -1303,10 +1300,10 @@ def _(figure5, style):
 @app.cell(hide_code=True)
 def _():
     mo.md(r"""
-    ## Figure 6. Water–methanol: comparison with MD and the composition of $\lambda$
+    ## Figures 7 and 8. Water–methanol: comparison with MD and the composition of $\lambda$
 
-    Drawn as two one-row figures, `fig_results_water_methanol` with (a)-(c) below and
-    `fig_results_methanol_wells` with (d)-(f) below, labeled (a)-(c) in that figure.
+    Drawn as two one-row figures, `fig_results_water_methanol` (Fig. 7) with (a)-(c) below and
+    `fig_results_methanol_wells` (Fig. 8) with (d)-(f) below, labeled (a)-(c) in that figure.
 
     Fe$^{3+}$/Fe$^{2+}$ with $a=3.31$ Å, $d=5$ Å, metal. Methanol has $\bar\mu=1.70$ D,
     $v=67.3$ Å$^3$, and $\alpha=3.29$ Å$^3$.
@@ -1323,7 +1320,7 @@ def _():
     (d) Free-energy wells $G/k_{\mathrm B}T=-\ln P(\Delta E)$ of the two charge states against
     $\delta\Delta E/\sqrt{2k_{\mathrm B}T\lambda}$, each method on its own $\lambda$; linear response is $x^2/2$.
     MD: endpoint-window histograms from `paper_figures/data/md_fe_methanol_gap.csv`, 0.125-sigma bins,
-    three replicas. DSCFT: `system.free_energy_curves` with the solvent charge from 4.5 to 1.0 (141 points).
+    three replicas. DSCFT: `free_energy_curves` with the solvent charge from 4.5 to 1.0 (141 points).
     (e) The wells minus the linear-response well. (f) Variance estimate $\beta\langle(\delta\Delta E)^2\rangle_\xi/2\lambda$
     in the five charging windows; for DSCFT $|d\Delta E/d\zeta|/2\lambda$, the inverse curvature of the wells.
     """)
@@ -1340,7 +1337,7 @@ def mixing_rule_shape(phi_w):
     only the Pekar factor 1/eps_inf - 1/eps_s remains.
     """
     phi_w = np.asarray(phi_w, dtype=float)
-    ends = [physics.bulk_dielectric_constants([s], [1.0], TEMPERATURE) for s in (METHANOL, WATER)]
+    ends = [s.permittivities() for s in (METHANOL, WATER)]
     eps_inf, eps_s = (np.array(v) for v in zip(*ends))  # methanol, water
     mix_inf, mix_s = physics.mixing_rule_permittivities(eps_inf, eps_s, np.stack([1 - phi_w, phi_w], axis=-1))
     pekar = 1 / mix_inf - 1 / mix_s
@@ -1437,17 +1434,16 @@ def dscft_gap_wells(zeta, g3, g2):
 
 
 @app.function
-def compute_figure6():
-    water_methanol = FE_IN_WATER.replace(solvents=[WATER, METHANOL], volume_fractions=[0.5, 0.5],
-                                         grid=MIXTURE_GRID)
+def compute_figure7():
     # Quarter-decade steps below 1% water, where the reactant shell hydrates.
     phi = np.unique(np.r_[0.0, np.geomspace(1e-9, 1e-2, 29), np.linspace(0.02, 1.0, 50)])
     reduction, oxidation, surface3, surface2 = [], [], [], []
-    for x in mo.status.progress_bar(phi, title="Fig. 6"):
-        mixture = water_methanol.replace(volume_fractions=[x, 1 - x])
-        red = mixture.reorganization()
+    for x in mo.status.progress_bar(phi, title="Fig. 7"):
+        mixture = Mixture({WATER: x, METHANOL: 1 - x})
+        red = reorganization(FE3, FE2, mixture, distance=DISTANCE, grid=MIXTURE_GRID)
+        ox = reorganization(FE2, FE3, mixture, distance=DISTANCE, grid=MIXTURE_GRID)  # oxidation: ions swapped
         reduction.append({**red.terms, "total": red.total})
-        oxidation.append(mixture.reversed().reorganization().total)
+        oxidation.append(ox.total)
         surface3.append(red.frozen.surface_average(WATER))  # Fe3+ equilibrium composition
         surface2.append(red.product.surface_average(WATER))  # Fe2+ equilibrium composition
     reduction = {k: np.array([r[k] for r in reduction]) for k in (*TERMS, "total")}
@@ -1456,7 +1452,7 @@ def compute_figure6():
     md = read_md()
     # (d)-(f): pure-methanol diabatic wells. The solvent charge runs from 4.5 to 1.0 so that both
     # sides of each well reach three linear-response widths on the gap axis.
-    curves = FE_IN_WATER.replace(solvents=[METHANOL]).free_energy_curves(np.linspace(-1.5, 2.0, 141))
+    curves = free_energy_curves(FE3, FE2, METHANOL, np.linspace(-1.5, 2.0, 141), distance=DISTANCE)
     gap = read_md_gap()
     return dict(phi=phi, reduction=reduction, oxidation=np.array(oxidation), symmetric=symmetric,
                 f_dscft=f_dscft, surface3=np.array(surface3), surface2=np.array(surface2), md=md,
@@ -1464,7 +1460,7 @@ def compute_figure6():
 
 
 @app.function
-def plot_figure6(data):
+def plot_figure7(data):
     """Two one-row figures: (a)-(c) the composition comparison, then (a)-(c) the pure-methanol wells.
 
     Inside this function the second figure's panels keep the names ax_d, ax_e, ax_f.
@@ -1626,13 +1622,13 @@ def plot_figure6(data):
 
 @app.cell
 def _():
-    figure6 = cached(compute_figure6)
-    return (figure6,)
+    figure7 = cached(compute_figure7)
+    return (figure7,)
 
 
 @app.cell
-def _(figure6, style):
-    _figs = plot_figure6(figure6)
+def _(figure7, style):
+    _figs = plot_figure7(figure7)
     _pngs = [save_figure(_f, _stem) for _f, _stem in
              zip(_figs, ("fig_results_water_methanol", "fig_results_methanol_wells"))]
     for _f in _figs:
@@ -1665,40 +1661,39 @@ def _():
 @app.function
 def compute_convergence():
     grids = CONVERGENCE_GRIDS
-    mixture = FE_IN_WATER.replace(solvents=[WATER, METHANOL], volume_fractions=[0.5, 0.5])
 
     def composition(phi):
-        """Water-methanol at d = 5 A; the endpoints are the pure liquids."""
+        """Water-methanol; the endpoints are the pure liquids."""
         if phi == 1.0:
-            return FE_IN_WATER
+            return WATER
         if phi == 0.0:
-            return FE_IN_WATER.replace(solvents=[METHANOL])
-        return mixture.replace(volume_fractions=[phi, 1 - phi])
+            return METHANOL
+        return Mixture({WATER: phi, METHANOL: 1 - phi})
 
     solved = {}
 
-    def solve(key, system, n):
-        """lambda and its terms on an N x N grid, each system and grid solved once."""
+    def solve(key, solvent, n, distance=DISTANCE):
+        """lambda and its terms on an N x N grid, each case and grid solved once."""
         if (key, n) not in solved:
-            rx = system.replace(grid=n).reorganization()
-            solved[(key, n)] = {"total": rx.total, **{k: rx.terms[k] for k in TERMS}}
+            reorg = reorganization(FE3, FE2, solvent, distance=distance, grid=n)
+            solved[(key, n)] = {"total": reorg.total, **{k: reorg.terms[k] for k in TERMS}}
         return solved[(key, n)]
 
     # (a), (b) The equal-volume mixture: lambda and every term.
-    terms = {k: np.array([solve(("phi", 0.5), mixture, n)[k] for n in grids]) for k in ("total", *TERMS)}
+    terms = {k: np.array([solve(("phi", 0.5), composition(0.5), n)[k] for n in grids]) for k in ("total", *TERMS)}
     # (c), (d) lambda versus N for several compositions and distances.
     phi_curves = {
         phi: np.array([solve(("phi", phi), composition(phi), n)["total"] for n in grids])
         for phi in mo.status.progress_bar(CONVERGENCE_FRACTIONS, title="Convergence (c)")
     }
     d_curves = {
-        x: np.array([solve(("d", x), FE_IN_WATER.replace(distance=x * RADIUS), n)["total"] for n in grids])
+        x: np.array([solve(("d", x), WATER, n, distance=x * RADIUS)["total"] for n in grids])
         for x in mo.status.progress_bar(CONVERGENCE_D_OVER_A, title="Convergence (d)")
     }
     # Numbers quoted in the appendix: every composition at N = 160 and every distance at N = 200.
     at160 = {phi: [solve(("phi", phi), composition(phi), n)["total"] for n in (160, 400, 800)]
              for phi in mo.status.progress_bar(CONVERGENCE_TABLE_FRACTIONS, title="Convergence, N = 160")}
-    at200 = {x: [solve(("d", x), FE_IN_WATER.replace(distance=x * RADIUS), n)["total"] for n in (200, 400, 800)]
+    at200 = {x: [solve(("d", x), WATER, n, distance=x * RADIUS)["total"] for n in (200, 400, 800)]
              for x in CONVERGENCE_D_OVER_A}
     return dict(grids=np.array(grids), terms=terms, phi_curves=phi_curves, d_curves=d_curves,
                 at160=at160, at200=at200)
@@ -1766,7 +1761,7 @@ def plot_convergence(data):
 
     # (c) composition and (d) distance: one curve per system on (b)'s axes.
     families = (
-        (ax_c, data["phi_curves"], CAPACITY_BLUES, r"$\varphi_{\mathrm{w}}^{\infty}$", lambda v: f"{v:g}",
+        (ax_c, data["phi_curves"], DIPOLE_DENSITY_BLUES, r"$\varphi_{\mathrm{w}}^{\infty}$", lambda v: f"{v:g}",
          "upper right"),
         (ax_d, data["d_curves"], purples[::-1], r"$d$ (Å)", lambda v: f"{v * RADIUS:.1f}", "lower left"),
     )
@@ -1838,7 +1833,7 @@ def plot_md_volume(runs):
     ax.axvspan(1.5, 3.0, color="0.9", lw=0, zorder=0)
     # The phi_w ramp of the convergence figure: light methanol, dark water. Every replica is its own line,
     # with all 3000 samples and no smoothing, drawn in shuffled order so neither endpoint is always on top.
-    cmap = LinearSegmentedColormap.from_list("composition", CAPACITY_BLUES)
+    cmap = LinearSegmentedColormap.from_list("composition", DIPOLE_DENSITY_BLUES)
     norm = Normalize(0, 1)
     for index in np.random.default_rng(42).permutation(len(runs)):
         _, phi, t_ns, normalized = runs[index]
@@ -1885,119 +1880,115 @@ def _():
 
 
 @app.cell
-def _(figure1, figure2, figure3, figure4, figure5, figure6, figure_convergence):
-    # The System reproduces the package's functional driver.
-    pair = FE_IN_WATER.replace(solvents=[WATER, METHANOL], volume_fractions=[0.3, 0.7], grid=MIXTURE_GRID)
-    direct = physics.calculate_reorganization_energy(
-        [WATER, METHANOL], FE3, FE2, [0.3, 0.7], DISTANCE, sigma_points=MIXTURE_GRID,
-        tau_points=MIXTURE_GRID, image_charge_factor=METAL, temperature=TEMPERATURE)[0]
-    assembled = pair.reorganization().total
-    # Grid convergence near contact (a = 4.8 A at d = 5 A) and for a mixture.
-    contact = [FE_IN_WATER.replace(**couple(4, 3, 4.8), grid=n).reorganization().total for n in (GRID, 400)]
-    mixture = [pair.replace(volume_fractions=[1e-4, 1 - 1e-4], grid=n).reorganization().total
-               for n in (MIXTURE_GRID, 300)]
-    # Fig. 1(a): constitutive ratio on the cavity surface, relative to eps_s.
-    eps_inf_w, eps_s_w = figure1["eps"]
-    surface_ratio = figure1["map"]["eps_r"][:, 0] / eps_s_w
-    # Fig. 2: lambda at d = 5 A, the rise to the end of the sweep (d = 9a = 29.8 A), and the approach to linear response.
-    caps = figure2["capacities"]
-    liquids = [FE_IN_WATER.replace(solvents=[components.Solvent.from_permittivities(1.8, 8.0, c, TEMPERATURE)])
-               for c in caps]
-    lam5 = [liquid.reorganization().total for liquid in liquids]
-    lam9 = [liquid.replace(distance=9 * RADIUS).reorganization().total for liquid in liquids]
-    lin5, lin9 = (liquids[0].replace(distance=d).linear_response() for d in (DISTANCE, 9 * RADIUS))
-    # Fig. 2(c): how much of each liquid's gap below linear response lies near the cavity.
-    r_c = figure2["r_minus_a"]
+def _(figure2, figure3, figure4, figure5, figure6, figure7, figure_convergence):
+    # Grid convergence near contact (a = 4.8 A at d = 5 A) and for a trace of water in methanol.
+    contact = [reorganization(*couple(4, 3, 4.8), WATER, distance=DISTANCE, grid=n).total for n in (GRID, 400)]
+    trace = Mixture({WATER: 1e-4, METHANOL: 1 - 1e-4})
+    mixture = [reorganization(FE3, FE2, trace, distance=DISTANCE, grid=n).total for n in (MIXTURE_GRID, 300)]
+    # Fig. 2(a): constitutive ratio on the cavity surface, relative to eps_s.
+    eps_inf_w, eps_s_w = figure2["eps"]
+    surface_ratio = figure2["map"]["eps_r"][:, 0] / eps_s_w
+    # Fig. 3: lambda at d = 5 A, the rise to the end of the sweep (d = 9a = 29.8 A), and the approach to linear response.
+    densities = figure3["capacities"]  # mu/v, D/Angstrom^3
+    liquids = [Solvent.from_permittivities(1.8, 8.0, c, TEMPERATURE) for c in densities]
+    lam5 = [reorganization(FE3, FE2, s, distance=DISTANCE).total for s in liquids]
+    lam9 = [reorganization(FE3, FE2, s, distance=9 * RADIUS).total for s in liquids]
+    lin5, lin9 = (linear_response(FE3, FE2, liquids[0], distance=d) for d in (DISTANCE, 9 * RADIUS))
+    # Fig. 3(c): how much of each liquid's gap below linear response lies near the cavity.
+    r_c = figure3["r_minus_a"]
 
     def deficit_inside(shell, x_max):
-        gap = figure2["shell_linear"] - shell
+        gap = figure3["shell_linear"] - shell
         inside = r_c <= x_max
         return trapezoid(gap[inside], r_c[inside]) / trapezoid(gap, r_c)
-    # Figs. 3 and 4: the inner shell, the wall, image, and electrode drops, and the departure distances.
-    w_kT = figure3["density_curve"] * figure3["v"] * KCAL_BETA
+    # Figs. 4 and 5: the inner shell, the wall, image, and electrode drops, and the departure distances.
+    w_kT = figure4["density_curve"] * figure4["v"] * KCAL_BETA
     D_contact = 3 * D_UNIT / RADIUS**2  # bulk cavity surface
-    f3d, f3 = figure3["d"], figure3
+    f3d, f3 = figure4["d"], figure4
     i5 = int(np.argmin(np.abs(f3d - DISTANCE)))
     exact5 = float(f3["exact"]["wall"][i5] - f3["exact"]["metal"][i5])
-    f4 = figure4["systems"]
-    # Fig. 6: terms over the composition range of the MD simulations.
-    red5, phi5 = figure6["reduction"], figure6["phi"]
+    f4 = figure5["systems"]
+
+    def case(key):
+        """'cap0.03' -> 'mu/v=0.1C/m^2'; the water cases keep their names."""
+        return f"mu/v={round(float(key[3:]) * DEBYE_PER_A3, 1):g}C/m^2" if key.startswith("cap") else key
+    # Fig. 7: terms over the composition range of the MD simulations.
+    red5, phi5 = figure7["reduction"], figure7["phi"]
 
     def at(x, name):
         return float(np.interp(x, phi5, red5[name]))
     # Endpoint guides against the computed mixing curve.
-    dec, phi = figure5["decomposition"], figure5["phi"]
-    g = figure5["guides"]
+    dec, phi = figure6["decomposition"], figure6["phi"]
+    g = figure6["guides"]
     rows = {
-        "model water (eps_inf, eps_s)": "%.3f, %.2f" % FE_IN_WATER.bulk_permittivities(),
-        "System lambda minus driver lambda [kcal/mol]": f"{assembled - direct:.1e}",
+        "model water (eps_inf, eps_s)": "%.3f, %.2f" % WATER.permittivities(),
         "contact case, grid 200 vs 400 [kcal/mol]": f"{contact[0]:.4f} vs {contact[1]:.4f}",
         "water/methanol 1e-4, grid 160 vs 300 [kcal/mol]": f"{mixture[0]:.4f} vs {mixture[1]:.4f}",
-        "Fig. 1: eps_inf/eps_s; eps_r/eps_s on the cavity surface (min, max)": f"{eps_inf_w / eps_s_w:.3f}; {surface_ratio.min():.3f}, {surface_ratio.max():.3f}",
-        "Fig. 1(a): max |eps_par - eps_perp|/eps_s; on the cavity surface": "%.3f; %.3f" % (
-            np.nanmax(np.abs(figure1["map"]["eps_par"] - figure1["map"]["eps_perp"])) / eps_s_w,
-            np.nanmax(np.abs(figure1["map"]["eps_par"] - figure1["map"]["eps_perp"])[:, 0]) / eps_s_w),
-        "Fig. 2: lambda at d = 5 A per mu/v, and linear [kcal/mol]": ", ".join(f"{x:.2f}" for x in lam5) + f"; {lin5:.2f}",
-        "Fig. 2: rise from d = 5 A to 29.8 A per mu/v, and linear [kcal/mol]": ", ".join(f"{b - a:.2f}" for a, b in zip(lam5, lam9)) + f"; {lin9 - lin5:.2f}",
-        "Fig. 2: lambda_lin - lambda at d = 5 A per mu/v [kcal/mol]": ", ".join(f"{lin5 - x:.3f}" for x in lam5),
-        "Fig. 2(c): plotted shells vs solver nodes inside them, and solver total [kcal/mol]": "; ".join(
-            f"{a:.3f} vs {b:.3f} ({c:.3f})" for a, b, c in figure2["shell_checks"]),
-        "Fig. 2(c): linear, plotted shells [kcal/mol]": f"{trapezoid(figure2['shell_linear'], r_c):.3f}",
-        "Fig. 2(c): share of the plotted gap inside r = d, per mu/v": ", ".join(
-            f"{deficit_inside(s, DISTANCE - RADIUS):.2f}" for s in figure2["shells"]),
-        "Fig. 2(c): share of the plotted gap within 3 A of the cavity, per mu/v": ", ".join(
-            f"{deficit_inside(s, 3.0):.2f}" for s in figure2["shells"]),
-        "Fig. 2(c): peak r - a of each shell profile [A]": ", ".join(
-            f"{r_c[np.argmax(s)]:.2f}" for s in figure2["shells"]),
-        "Fig. 2(c): r - a beyond which each curve is within 5% of linear [A]": ", ".join(
-            f"{r_c[np.where(np.abs(figure2['shell_linear'] - s) > 0.05 * figure2['shell_linear'])[0].max()] if (np.abs(figure2['shell_linear'] - s) > 0.05 * figure2['shell_linear']).any() else 0.0:.2f}"
-            for s in figure2["shells"]),
-        "Fig. 2(c): cavity-surface shell over its linear value, per mu/v": ", ".join(
-            f"{s[0] / figure2['shell_linear'][0]:.3f}" for s in figure2["shells"]),
+        "Fig. 2: eps_inf/eps_s; eps_r/eps_s on the cavity surface (min, max)": f"{eps_inf_w / eps_s_w:.3f}; {surface_ratio.min():.3f}, {surface_ratio.max():.3f}",
+        "Fig. 2(a): max |eps_par - eps_perp|/eps_s; on the cavity surface": "%.3f; %.3f" % (
+            np.nanmax(np.abs(figure2["map"]["eps_par"] - figure2["map"]["eps_perp"])) / eps_s_w,
+            np.nanmax(np.abs(figure2["map"]["eps_par"] - figure2["map"]["eps_perp"])[:, 0]) / eps_s_w),
+        "Fig. 3: lambda at d = 5 A per mu/v, and linear [kcal/mol]": ", ".join(f"{x:.2f}" for x in lam5) + f"; {lin5:.2f}",
+        "Fig. 3: rise from d = 5 A to 29.8 A per mu/v, and linear [kcal/mol]": ", ".join(f"{b - a:.2f}" for a, b in zip(lam5, lam9)) + f"; {lin9 - lin5:.2f}",
+        "Fig. 3: lambda_lin - lambda at d = 5 A per mu/v [kcal/mol]": ", ".join(f"{lin5 - x:.3f}" for x in lam5),
+        "Fig. 3(c): plotted shells vs solver nodes inside them, and solver total [kcal/mol]": "; ".join(
+            f"{a:.3f} vs {b:.3f} ({c:.3f})" for a, b, c in figure3["shell_checks"]),
+        "Fig. 3(c): linear, plotted shells [kcal/mol]": f"{trapezoid(figure3['shell_linear'], r_c):.3f}",
+        "Fig. 3(c): share of the plotted gap inside r = d, per mu/v": ", ".join(
+            f"{deficit_inside(s, DISTANCE - RADIUS):.2f}" for s in figure3["shells"]),
+        "Fig. 3(c): share of the plotted gap within 3 A of the cavity, per mu/v": ", ".join(
+            f"{deficit_inside(s, 3.0):.2f}" for s in figure3["shells"]),
+        "Fig. 3(c): peak r - a of each shell profile [A]": ", ".join(
+            f"{r_c[np.argmax(s)]:.2f}" for s in figure3["shells"]),
+        "Fig. 3(c): r - a beyond which each curve is within 5% of linear [A]": ", ".join(
+            f"{r_c[np.where(np.abs(figure3['shell_linear'] - s) > 0.05 * figure3['shell_linear'])[0].max()] if (np.abs(figure3['shell_linear'] - s) > 0.05 * figure3['shell_linear']).any() else 0.0:.2f}"
+            for s in figure3["shells"]),
+        "Fig. 3(c): cavity-surface shell over its linear value, per mu/v": ", ".join(
+            f"{s[0] / figure3['shell_linear'][0]:.3f}" for s in figure3["shells"]),
         "bulk linear, bulk DSCFT [kcal/mol]": f"{f3['bulk_linear']:.2f}, {f3['bulk']:.2f}",
-        "Fig. 3: D_R magnitude at 10% below linear [C/m^2], r_shell [A]": f"{f3['D_onset']:.3f}, {f3['r_onset']:.2f}",
-        "Fig. 3: bulk lambda inside, outside r_shell [kcal/mol]": f"{f3['split_bulk'][0]:.2f}, {f3['split_bulk'][1]:.2f}",
-        "Fig. 3: peak w_lambda [kT] at D_R magnitude [C/m^2]": f"{np.nanmax(w_kT):.2f} at {f3['D_curve'][np.nanargmax(w_kT)]:.3f}",
-        "Fig. 3: D_R magnitude at the bulk cavity surface [C/m^2]": f"{D_contact:.3f}",
-        "Fig. 3: wall, metal lambda at d = 5 A [kcal/mol]": f"{f3['lam']['wall'][i5]:.2f}, {f3['lam']['metal'][i5]:.2f} (d = {f3d[i5]:.2f} A)",
-        "Fig. 3: image drop at d = 5 A, DSCFT (ratio x exact) and exact linear [kcal/mol]": f"{f3['ratio']['image'][i5] * exact5:.2f}, {exact5:.2f}",
-        "Fig. 3(b): 2% departure of wall, image, total [A]": ", ".join(f"{f3['departure'][k]:.2f}" for k in ("wall", "image", "total")),
-        "Fig. 3(b): peak height, d there [A] for image, total": "; ".join(f"{f3['peak'][k][1]:.3f}, {f3['peak'][k][0]:.2f}" for k in ("image", "total")),
-        "Fig. 3(b): wall, image, total ratio at the closest d": ", ".join(f"{f3['ratio'][k][0]:.3f}" for k in ("wall", "image", "total")) + f" (d = {f3d[0]:.2f} A)",
-        "Fig. 3 text: wall, near side, far side, total excess at d = 4 A [kcal/mol]": (lambda i: f"{f3['excess']['wall'][i]:+.2f}, {f3['facing'][i]:+.2f}, {f3['far'][i]:+.2f}, {f3['excess']['total'][i]:+.2f}")(int(np.argmin(np.abs(f3d - 4.0)))),
-        "Fig. 3 text: same at d = 5 A [kcal/mol]": f"{f3['excess']['wall'][i5]:+.2f}, {f3['facing'][i5]:+.2f}, {f3['far'][i5]:+.2f}, {f3['excess']['total'][i5]:+.2f}",
-        "Fig. 3 text: same at the closest d [kcal/mol]": f"{f3['excess']['wall'][0]:+.2f}, {f3['facing'][0]:+.2f}, {f3['far'][0]:+.2f}, {f3['excess']['total'][0]:+.2f}",
-        "Fig. 3 text: total minus (wall + near + far), max over d [kcal/mol]": f"{np.max(np.abs(f3['excess']['total'] - f3['excess']['wall'] - f3['facing'] - f3['far'])):.1e}",
-        "Fig. 3(c): lambda/lambda_lin in bulk; metal at closest d, 5 A, 15 A; wall at the same": f"{f3['bulk'] / f3['bulk_lin']:.3f}; " + "; ".join(", ".join(f"{np.interp(x, f3d, f3['family'][k]):.3f}" for x in (f3d[0], DISTANCE, 15.0)) for k in (METAL, WALL)),
-        "Fig. 3(c): lambda/lambda_lin at d = 5 A per kappa_im": ", ".join(f"{k:+.2f} {np.interp(DISTANCE, f3d, y):.3f}" for k, y in f3["family"].items()),
-        "Fig. 3(c): lambda_lin - lambda in bulk; metal, wall at 5 A [kcal/mol]": f"{f3['bulk_lin'] - f3['bulk']:.2f}; {f3['lin']['metal'][i5] - f3['lam']['metal'][i5]:.2f}, {f3['lin']['wall'][i5] - f3['lam']['wall'][i5]:.2f}",
-        "Fig. 3(c): shell share of lambda_lin in bulk; metal, wall at 5 A": f"{f3['bulk_share']:.3f}; {f3['share'][METAL][i5]:.3f}, {f3['share'][WALL][i5]:.3f}",
-        "Fig. 3(c): fit lambda/lambda_lin = intercept + slope * share (rms), all kappa_im and d": "{intercept:.3f} + {slope:.3f} s (rms {rms:.4f})".format(**f3["collapse"]),
-        "Fig. 4(c): r_shell; departure of wall, image, total [A] per system": "; ".join(
-            f"{k} {v['r_shell']:.2f}: " + ", ".join(f"{v['departure'][q]:.2f}" for q in ("wall", "image", "total")) for k, v in f4.items()),
-        "Fig. 4: total ratio at the closest d, and its peak height, per system": "; ".join(
-            f"{k} {v['ratio']['total'][0]:.3f}, {v['peak']['total'][1]:.3f}" for k, v in f4.items()),
-        "Fig. 4: image ratio peak height per system": ", ".join(f"{k} {v['peak']['image'][1]:.3f}" for k, v in f4.items()),
-        "Fig. 4(c): fits through the origin, wall, image, total / r_shell": ", ".join(f"{figure4['fits'][k]:.3f}" for k in ("wall", "image", "total")),
-        "Fig. 4: tail constant (image ratio - 1)(d / r_shell)^3 at 40 A (median)": f"{figure4['tail']:.3f}",
+        "Fig. 4: D_R magnitude at 10% below linear [C/m^2], r_shell [A]": f"{f3['D_onset']:.3f}, {f3['r_onset']:.2f}",
+        "Fig. 4: bulk lambda inside, outside r_shell [kcal/mol]": f"{f3['split_bulk'][0]:.2f}, {f3['split_bulk'][1]:.2f}",
+        "Fig. 4: peak w_lambda [kT] at D_R magnitude [C/m^2]": f"{np.nanmax(w_kT):.2f} at {f3['D_curve'][np.nanargmax(w_kT)]:.3f}",
+        "Fig. 4: D_R magnitude at the bulk cavity surface [C/m^2]": f"{D_contact:.3f}",
+        "Fig. 4: wall, metal lambda at d = 5 A [kcal/mol]": f"{f3['lam']['wall'][i5]:.2f}, {f3['lam']['metal'][i5]:.2f} (d = {f3d[i5]:.2f} A)",
+        "Fig. 4: image drop at d = 5 A, DSCFT (ratio x exact) and exact linear [kcal/mol]": f"{f3['ratio']['image'][i5] * exact5:.2f}, {exact5:.2f}",
+        "Fig. 4(b): 2% departure of wall, image, total [A]": ", ".join(f"{f3['departure'][k]:.2f}" for k in ("wall", "image", "total")),
+        "Fig. 4(b): peak height, d there [A] for image, total": "; ".join(f"{f3['peak'][k][1]:.3f}, {f3['peak'][k][0]:.2f}" for k in ("image", "total")),
+        "Fig. 4(b): wall, image, total ratio at the closest d": ", ".join(f"{f3['ratio'][k][0]:.3f}" for k in ("wall", "image", "total")) + f" (d = {f3d[0]:.2f} A)",
+        "Fig. 4 text: wall, near side, far side, total excess at d = 4 A [kcal/mol]": (lambda i: f"{f3['excess']['wall'][i]:+.2f}, {f3['facing'][i]:+.2f}, {f3['far'][i]:+.2f}, {f3['excess']['total'][i]:+.2f}")(int(np.argmin(np.abs(f3d - 4.0)))),
+        "Fig. 4 text: same at d = 5 A [kcal/mol]": f"{f3['excess']['wall'][i5]:+.2f}, {f3['facing'][i5]:+.2f}, {f3['far'][i5]:+.2f}, {f3['excess']['total'][i5]:+.2f}",
+        "Fig. 4 text: same at the closest d [kcal/mol]": f"{f3['excess']['wall'][0]:+.2f}, {f3['facing'][0]:+.2f}, {f3['far'][0]:+.2f}, {f3['excess']['total'][0]:+.2f}",
+        "Fig. 4 text: total minus (wall + near + far), max over d [kcal/mol]": f"{np.max(np.abs(f3['excess']['total'] - f3['excess']['wall'] - f3['facing'] - f3['far'])):.1e}",
+        "Fig. 4(c): lambda/lambda_lin in bulk; metal at closest d, 5 A, 15 A; wall at the same": f"{f3['bulk'] / f3['bulk_lin']:.3f}; " + "; ".join(", ".join(f"{np.interp(x, f3d, f3['family'][k]):.3f}" for x in (f3d[0], DISTANCE, 15.0)) for k in (METAL, WALL)),
+        "Fig. 4(c): lambda/lambda_lin at d = 5 A per kappa_im": ", ".join(f"{k:+.2f} {np.interp(DISTANCE, f3d, y):.3f}" for k, y in f3["family"].items()),
+        "Fig. 4(c): lambda_lin - lambda in bulk; metal, wall at 5 A [kcal/mol]": f"{f3['bulk_lin'] - f3['bulk']:.2f}; {f3['lin']['metal'][i5] - f3['lam']['metal'][i5]:.2f}, {f3['lin']['wall'][i5] - f3['lam']['wall'][i5]:.2f}",
+        "Fig. 4(c): shell share of lambda_lin in bulk; metal, wall at 5 A": f"{f3['bulk_share']:.3f}; {f3['share'][METAL][i5]:.3f}, {f3['share'][WALL][i5]:.3f}",
+        "Fig. 4(c): fit lambda/lambda_lin = intercept + slope * share (rms), all kappa_im and d": "{intercept:.3f} + {slope:.3f} s (rms {rms:.4f})".format(**f3["collapse"]),
+        "Fig. 5(c): r_shell; departure of wall, image, total [A] per system": "; ".join(
+            f"{case(k)} {v['r_shell']:.2f}: " + ", ".join(f"{v['departure'][q]:.2f}" for q in ("wall", "image", "total")) for k, v in f4.items()),
+        "Fig. 5: total ratio at the closest d, and its peak height, per system": "; ".join(
+            f"{case(k)} {v['ratio']['total'][0]:.3f}, {v['peak']['total'][1]:.3f}" for k, v in f4.items()),
+        "Fig. 5: image ratio peak height per system": ", ".join(f"{case(k)} {v['peak']['image'][1]:.3f}" for k, v in f4.items()),
+        "Fig. 5(c): fits through the origin, wall, image, total / r_shell": ", ".join(f"{figure5['fits'][k]:.3f}" for k in ("wall", "image", "total")),
+        "Fig. 5: tail constant (image ratio - 1)(d / r_shell)^3 at 40 A (median)": f"{figure5['tail']:.3f}",
         "C0, C1 [kcal/mol]": f"{g['C0']:.4f}, {g['C1']:.4f}",
         "lambda_m/(C0 phi) at phi = 0.0025": f"{dec['mixing'][1] / (g['C0'] * phi[1]):.4f}",
         "lambda_m/(C1 ln(1/phi)) at phi = 0.95": f"{np.interp(0.95, phi, dec['mixing']) / (g['C1'] * np.log(1 / 0.95)):.4f}",
-        "Fig. 5 peak lambda_m, phi at peak": f"{dec['mixing'].max():.3f}, {phi[np.argmax(dec['mixing'])]:.3f}",
-        "Fe lambda red (MeOH, water) [kcal/mol]": f"{figure6['reduction']['total'][0]:.2f}, {figure6['reduction']['total'][-1]:.2f}",
-        "Fe lambda symmetric (MeOH, water) [kcal/mol]": f"{figure6['symmetric'][0]:.2f}, {figure6['symmetric'][-1]:.2f}",
-        "f at phi_w = 0.05: DSCFT, linear response, MD": f"{np.interp(0.05, figure6['phi'], figure6['f_dscft']):.3f}, {mixing_rule_shape(0.05):.3f}, {figure6['md']['f'][1]:.3f}",
+        "Fig. 6 peak lambda_m, phi at peak": f"{dec['mixing'].max():.3f}, {phi[np.argmax(dec['mixing'])]:.3f}",
+        "Fe lambda red (MeOH, water) [kcal/mol]": f"{figure7['reduction']['total'][0]:.2f}, {figure7['reduction']['total'][-1]:.2f}",
+        "Fe lambda symmetric (MeOH, water) [kcal/mol]": f"{figure7['symmetric'][0]:.2f}, {figure7['symmetric'][-1]:.2f}",
+        "f at phi_w = 0.05: DSCFT, linear response, MD": f"{np.interp(0.05, figure7['phi'], figure7['f_dscft']):.3f}, {mixing_rule_shape(0.05):.3f}, {figure7['md']['f'][1]:.3f}",
         "Fe red at phi_w = 0.01: total, mixing [kcal/mol]": f"{at(0.01, 'total'):.2f}, {at(0.01, 'mixing'):.2f}",
         "Fe red at phi_w = 0.05: total, mix, or, p + field, t": f"{at(0.05, 'total'):.2f}, {at(0.05, 'mixing'):.2f}, {at(0.05, 'orientational'):.2f}, {at(0.05, 'polarization') + at(0.05, 'field'):.2f}, {at(0.05, 'translation'):.2f}",
         "Fe red at phi_w = 1: total, mix, or, p + field, t": f"{at(1, 'total'):.2f}, {at(1, 'mixing'):.2f}, {at(1, 'orientational'):.2f}, {at(1, 'polarization') + at(1, 'field'):.2f}, {at(1, 'translation'):.2f}",
         "Fe red: min lambda_t, phi_w there": f"{red5['translation'].min():.2f}, {phi5[np.argmin(red5['translation'])]:.3f}",
-        "surface water at phi_w = 0.01: Fe3+, Fe2+": f"{np.interp(0.01, phi5, figure6['surface3']):.3f}, {np.interp(0.01, phi5, figure6['surface2']):.3f}",
-        "MeOH variance estimate / lambda, q = 3 to 2: MD": ", ".join(f"{v:.3f}" for v in md_gap_variance(figure6["md_gap"], figure6["md"]["lambda_kcal_mol"][0])[1][::-1]),
-        "MeOH variance estimate / lambda at q = 3, 2: DSCFT": f"{np.interp(3, figure6['wells']['charge'][::-1], figure6['wells']['ratio'][::-1]):.3f}, {np.interp(2, figure6['wells']['charge'][::-1], figure6['wells']['ratio'][::-1]):.3f}",
+        "surface water at phi_w = 0.01: Fe3+, Fe2+": f"{np.interp(0.01, phi5, figure7['surface3']):.3f}, {np.interp(0.01, phi5, figure7['surface2']):.3f}",
+        "MeOH variance estimate / lambda, q = 3 to 2: MD": ", ".join(f"{v:.3f}" for v in md_gap_variance(figure7["md_gap"], figure7["md"]["lambda_kcal_mol"][0])[1][::-1]),
+        "MeOH variance estimate / lambda at q = 3, 2: DSCFT": f"{np.interp(3, figure7['wells']['charge'][::-1], figure7['wells']['ratio'][::-1]):.3f}, {np.interp(2, figure7['wells']['charge'][::-1], figure7['wells']['ratio'][::-1]):.3f}",
         "MeOH (G - G_lin)/kT at x = -3, +3, DSCFT Fe3+ / Fe2+": "; ".join(
-            ", ".join(f"{np.interp(s, np.sort(figure6['wells']['x' + k]), figure6['wells']['y' + k][np.argsort(figure6['wells']['x' + k])]) - 4.5:.2f}" for s in (-3, 3))
+            ", ".join(f"{np.interp(s, np.sort(figure7['wells']['x' + k]), figure7['wells']['y' + k][np.argsort(figure7['wells']['x' + k])]) - 4.5:.2f}" for s in (-3, 3))
             for k in "32"),
-        "capacity liquids (mu [D], v [A^3], alpha [A^3])": "; ".join("%.2f, %.1f, %.2f" % p for p in figure2["parameters"]),
+        "model liquids by dipole density (mu [D], v [A^3], alpha [A^3])": "; ".join("%.2f, %.1f, %.2f" % p for p in figure3["parameters"]),
     }
 
     # Appendix: grid convergence.
@@ -2011,8 +2002,8 @@ def _(figure1, figure2, figure3, figure4, figure5, figure6, figure_convergence):
     err160 = {phi: abs(richardson_error(v)) for phi, v in conv["at160"].items()}
     mixtures = [e for phi, e in err160.items() if 0 < phi < 1]
     # Appendix: per-state cavities for bare Fe in water (cavity-convention section).
-    bare = FE_IN_WATER.replace(reactant=components.Ion(charge=3, radius=0.785),
-                               product=components.Ion(charge=2, radius=0.92), cavity="per_state", grid=160)
+    bare_fe3, bare_fe2 = Ion(charge=3, radius=0.785), Ion(charge=2, radius=0.92)
+    bare = dict(distance=DISTANCE, cavity="per_state", grid=160)
     rows |= {
         "Appendix: largest fit residual at N = 400, 600, 800 [kcal/mol]": f"{fit_residual:.1e}",
         "Appendix: |lambda(800)/lambda(inf) - 1| [%]": f"{100 * abs(ratio['total'][-1] - 1):.4f}",
@@ -2023,7 +2014,8 @@ def _(figure1, figure2, figure3, figure4, figure5, figure6, figure_convergence):
             f"{x * RADIUS:.1f}" for x in sorted(conv["at200"], reverse=True)) + " A [%]": ", ".join(
             f"{100 * abs(richardson_error(conv['at200'][x])):.3f}" for x in sorted(conv["at200"], reverse=True)),
         "Appendix: per-state cavities, bare Fe in water, reduction, oxidation [kcal/mol]": (
-            f"{bare.reorganization().total:.1f}, {bare.reversed().reorganization().total:.1f}"),
+            f"{reorganization(bare_fe3, bare_fe2, WATER, **bare).total:.1f}, "
+            f"{reorganization(bare_fe2, bare_fe3, WATER, **bare).total:.1f}"),
     }
     # The same table as text, for checking the manuscript without opening the notebook.
     OUTPUT.mkdir(parents=True, exist_ok=True)
